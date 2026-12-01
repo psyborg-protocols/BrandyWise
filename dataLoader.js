@@ -41,6 +41,24 @@ async function loadOdooInventory(ds) {
 }
 
 /**
+ * Fetches confirmed Odoo purchase-order lines through the backend, in the Purchases sheet's
+ * column names (tagged Source: "Odoo"). Returns [] on failure so the sheet alone still loads.
+ */
+async function loadOdooPurchases() {
+  try {
+    const response = await fetch(`${BW_BACKEND_BASE_URL}/odoo/purchases?code=${BW_BACKEND_CODE}`);
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+    }
+    const { items } = await response.json();
+    return items || [];
+  } catch (err) {
+    console.error("[Purchases] Odoo purchases load failed; using the sheet only.", err);
+    return [];
+  }
+}
+
+/**
  * Loads the configuration JSON file from the same directory.
  */
 async function loadConfig() {
@@ -96,6 +114,7 @@ async function processFiles() {
     const bufferCache = new Map();
     const ds = window.dataStore;
     const inventoryLoad = loadOdooInventory(ds); // runs alongside the workbook downloads
+    const odooPurchasesLoad = loadOdooPurchases();
 
     for (const rows of byWorkbook.values()) {
       const firstRow = rows[0];
@@ -289,6 +308,16 @@ async function processFiles() {
     } else if (cachedPricing) {
       ds["Pricing"] = cachedPricing;
       console.log("[Pricing] cache valid – no parsing needed.");
+    }
+
+    // Odoo POs are added to the QuickBooks bills sheet in memory only (never cached). A PO and its
+    // later bill can both appear; purchases are only used for the latest cost and the history
+    // list, so that is harmless, and some bills (e.g. BTmix) have no Odoo PO at all.
+    const odooPurchases = await odooPurchasesLoad;
+    if (ds["Purchases"]) {
+      const sheetRows = (ds["Purchases"].dataframe || []).filter(r => r.Source !== "Odoo");
+      ds["Purchases"] = { ...ds["Purchases"], dataframe: [...sheetRows, ...odooPurchases] };
+      console.log(`[Purchases] ${sheetRows.length} sheet rows + ${odooPurchases.length} Odoo PO lines.`);
     }
 
     await inventoryLoad;
