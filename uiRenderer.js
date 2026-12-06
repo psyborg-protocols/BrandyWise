@@ -995,12 +995,6 @@ function showProductInfoModal(encodedPartNumber) {
   const salesData = window.dataStore["Sales"]?.dataframe || [];
   const product = inventoryData.find(item => String(item["PartNumber"]).trim() === partNumber);
 
-  const pricingData = window.dataStore["Pricing"]?.dataframe || [];
-  const pricingEntry = pricingData.find(row => String(row["Product"]).trim() === partNumber);
-  if (pricingEntry && pricingEntry["Unit Cost"]) {
-    product["ChangedCost"] = toNumber(pricingEntry["Unit Cost"]);
-  }
-
   if (!product) {
     console.error("Could not find product details for modal:", partNumber);
     return;
@@ -1018,14 +1012,16 @@ function showProductInfoModal(encodedPartNumber) {
   const inventoryListEl = document.getElementById('productInfoModalInventoryList');
   const fieldsToShow = [
     "Active", "CountryOfOrigin", "QtyOnHand", "QtyCommited", "ReOrder Level",
-    "QtyOnOrder", "FullBoxQty", "UnitCost", "ExtValue", "ChangedCost"
+    "QtyOnOrder", "FullBoxQty", "UnitCost", "ExtValue"
   ];
   let inventoryHtml = '';
   const qtyOnHand = toNumber(product["QtyOnHand"]);
   const reOrderLevel = toNumber(product["ReOrder Level"]);
 
   fieldsToShow.forEach(field => {
-    let displayName = field === "CountryOfOrigin" ? "Country of Origin" : field.replace(/([A-Z])/g, ' $1').trim();
+    let displayName = field === "CountryOfOrigin" ? "Country of Origin"
+      : field === "UnitCost" ? "Unit Cost (Odoo)"
+      : field.replace(/([A-Z])/g, ' $1').trim();
     const value = product[field];
     let displayValue;
 
@@ -1039,24 +1035,6 @@ function showProductInfoModal(encodedPartNumber) {
         case 'UnitCost':
         case 'ExtValue':
           displayValue = (typeof value === 'number') ? moneyFmt.format(value) : value;
-          break;
-        
-        // Special handling for ChangedCost to show increase/decrease vs UnitCost
-          case 'ChangedCost':
-          const currentYear = new Date().getFullYear();
-          // Fallback to toNumber if getProductUnitCost isn't exposed, but ideally we use the raw base cost
-          const baseCost = window.dataLoader ? window.dataLoader.getProductUnitCost(product.PartNumber, product.UnitCost) : toNumber(product.UnitCost);
-          const isIncrease = value > baseCost && baseCost > 0;
-          
-          const formattedVal = (typeof value === 'number') ? moneyFmt.format(value) : value;
-          
-          if (isIncrease) {
-              displayName = `<span class="fw-bold">Increased ${currentYear} Cost</span> <i class="fa-solid fa-chart-line text-danger ms-1"></i>`;
-              displayValue = `<span class="fw-bold text-danger">${formattedVal}</span>`;
-          } else {
-              displayName = `<span class="fw-bold">Discounted ${currentYear} Cost</span> <i class="fas fa-certificate ms-1" style="color: #eedc82;"></i>`;
-              displayValue = `<span class="fw-bold text-success">${formattedVal}</span>`;
-          }
           break;
 
         case 'Active':
@@ -1291,26 +1269,24 @@ async function selectProduct(encodedPartNumber, options = {}) {
             title="Qty On Order: ${qtyOnOrder}">
           </i>`;
 
-      // Prepare Unit Cost + tooltip for price raises
+      // Unit Cost = last purchase price; flag it when Odoo's current cost differs
       const baseUnitCost = dataLoader.getProductUnitCost(
-          selectedProduct["PartNumber"], 
+          selectedProduct["PartNumber"],
           selectedProduct["UnitCost"]
       );
 
       let unitCostCellContent = baseUnitCost ? `$${baseUnitCost.toFixed(2)}` : "N/A";
 
-      const pricingData = window.dataStore["Pricing"]?.dataframe || [];
-      const pricingEntry = pricingData.find(row => String(row["Product"]).trim() === partNumber);
-      const pricingUnitCost = pricingEntry ? toNumber(pricingEntry["Unit Cost"]) : 0;
+      const odooUnitCost = toNumber(selectedProduct["UnitCost"]);
+      const costChange = odooUnitCost - baseUnitCost;
 
-      if (pricingUnitCost > baseUnitCost && baseUnitCost > 0) {
-        const currentYear = new Date().getFullYear();
-        const increase = pricingUnitCost - baseUnitCost;
-        const tooltipHtml = `${currentYear}&nbsp;Cost&nbsp;<i class="fa-solid fa-arrow-up"></i>: $${pricingUnitCost.toFixed(2)}<br>
-                             Increase: $${increase.toFixed(2)}`;
+      if (odooUnitCost > 0 && baseUnitCost > 0 && Math.abs(costChange) >= 0.005) {
+        const isIncrease = costChange > 0;
+        const tooltipHtml = `Current&nbsp;Odoo&nbsp;cost: $${odooUnitCost.toFixed(2)}<br>
+                             ${isIncrease ? 'Up' : 'Down'} $${Math.abs(costChange).toFixed(2)} from last purchase`;
 
         unitCostCellContent += `
-            <i class="fa-solid fa-chart-line text-danger ms-2"
+            <i class="fa-solid ${isIncrease ? 'fa-arrow-trend-up text-danger' : 'fa-arrow-trend-down text-success'} ms-2"
               data-bs-toggle="tooltip"
               data-bs-html="true"
               data-bs-placement="top"
