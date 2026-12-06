@@ -152,7 +152,7 @@ window.buildStrategicBuyReport = function(modalEl, reportId) {
                     return;
                 }
 
-                const pricingData = dataStore.Pricing?.dataframe || [];
+                const costLabel = `${today.getFullYear()} Cost`;
                 const purchasesData = dataStore.Purchases?.dataframe || [];
                 const priceRaiseData = dataStore.PriceRaise?.dataframe || {};
 
@@ -255,10 +255,10 @@ window.buildStrategicBuyReport = function(modalEl, reportId) {
                     const ltBuy = wma * HORIZON_MONTHS;
                     recommendedBuy += ltBuy;
 
-                    // Pricing check
-                    const pricingEntry = pricingData.find(row => String(row.Product).trim() === prodName);
-                    const discountCost = pricingEntry ? parseNumber(pricingEntry["Unit Cost"]) : 0;
-                    const hasDiscount = discountCost > 0;
+                    // Cost check: the product's current cost in Odoo
+                    const invRow = dbData.find(r => String(r.PartNumber || '').trim() === prodName);
+                    const yearCost = invRow ? parseNumber(invRow.UnitCost) : 0;
+                    const hasCost = yearCost > 0;
 
                     let recentPurchasePrice = 0;
                     const prodPurchases = purchasesData.filter(p => String(p.Product_Service).trim() === prodName);
@@ -277,21 +277,16 @@ window.buildStrategicBuyReport = function(modalEl, reportId) {
                     let hasPriceWarning = false;
                     let priceWarningMessage = "";
 
-                    if (hasDiscount) {
-                        if (recentPurchasePrice > 0 && discountCost > recentPurchasePrice) {
-                            hasPriceWarning = true;
-                            priceWarningMessage = `Discount cost (${moneyFmt.format(discountCost)}) is higher than most recent purchase price (${moneyFmt.format(recentPurchasePrice)})`;
-                        }
+                    if (hasCost && recentPurchasePrice > 0 && yearCost > recentPurchasePrice) {
+                        hasPriceWarning = true;
+                        priceWarningMessage = `${costLabel} (${moneyFmt.format(yearCost)}) is higher than most recent purchase price (${moneyFmt.format(recentPurchasePrice)})`;
                     }
 
                     // Inventory check
-                    const invRow = dbData.find(r => String(r.PartNumber || '').trim() === prodName);
                     const qtyOnHand = invRow ? parseNumber(invRow.QtyOnHand) - parseNumber(invRow.QtyCommited) : 0;
-                    const unitCost = invRow ? parseNumber(invRow.UnitCost) : 0;
-                    
-                    const activeUnitCost = hasDiscount ? discountCost : unitCost;
-                    const netToOrder = hasDiscount ? Math.max(0, Math.round(recommendedBuy) - qtyOnHand) : 0;
-                    const costToOrder = netToOrder * activeUnitCost;
+
+                    const netToOrder = hasCost ? Math.max(0, Math.round(recommendedBuy) - qtyOnHand) : 0;
+                    const costToOrder = netToOrder * yearCost;
 
                     totalRecommendedSpend += costToOrder;
 
@@ -304,8 +299,8 @@ window.buildStrategicBuyReport = function(modalEl, reportId) {
                         qtyOnHand: qtyOnHand,
                         netToOrder: netToOrder,
                         costToOrder: costToOrder,
-                        unitCost: activeUnitCost,
-                        hasDiscount: hasDiscount,
+                        unitCost: yearCost,
+                        hasCost: hasCost,
                         hasPriceWarning: hasPriceWarning,
                         priceWarningMessage: priceWarningMessage
                     });
@@ -342,22 +337,22 @@ window.buildStrategicBuyReport = function(modalEl, reportId) {
                         </tr>`;
                     }).join('');
 
-                    const accordionItemClass = res.hasDiscount ? "accordion-item" : "accordion-item opacity-75";
-                    const btnClass = res.hasDiscount ? "accordion-button collapsed" : "accordion-button collapsed bg-light text-muted";
-                    const titleClass = res.hasDiscount ? "text-primary" : "text-muted";
+                    const accordionItemClass = res.hasCost ? "accordion-item" : "accordion-item opacity-75";
+                    const btnClass = res.hasCost ? "accordion-button collapsed" : "accordion-button collapsed bg-light text-muted";
+                    const titleClass = res.hasCost ? "text-primary" : "text-muted";
                     
                     let badgeHtml = '';
-                    if (res.hasDiscount) {
+                    if (res.hasCost) {
                         const orderBadge = `<span class="badge ${res.netToOrder > 0 ? 'bg-success' : 'bg-secondary'}">Recommend: Order ${res.netToOrder} units</span>`;
                         const warningBadge = res.hasPriceWarning 
                             ? `<span class="badge bg-warning text-dark ms-2 border border-warning" title="${res.priceWarningMessage}"><i class="fas fa-exclamation-triangle me-1"></i> Price Warning</span>`
                             : '';
                         badgeHtml = `<div>${orderBadge}${warningBadge}</div>`;
                     } else {
-                        badgeHtml = `<span class="badge bg-secondary border border-secondary text-white"><i class="fas fa-ban me-1"></i> Not available at discount</span>`;
+                        badgeHtml = `<span class="badge bg-secondary border border-secondary text-white"><i class="fas fa-ban me-1"></i> No ${costLabel}</span>`;
                     }
                     
-                    const nonDiscountWarning = res.hasDiscount ? '' : `<div class="alert alert-secondary py-2 mb-3"><i class="fas fa-info-circle me-2"></i>This product does not have a discounted price available. It has been excluded from the strategic buy recommendation.</div>`;
+                    const noCostWarning = res.hasCost ? '' : `<div class="alert alert-secondary py-2 mb-3"><i class="fas fa-info-circle me-2"></i>This product has no ${costLabel}. It has been excluded from the strategic buy recommendation.</div>`;
                     const priceWarningAlert = res.hasPriceWarning ? `<div class="alert alert-warning py-2 mb-3 fw-bold"><i class="fas fa-exclamation-triangle me-2"></i>Warning: ${res.priceWarningMessage}</div>` : '';
 
                     return `
@@ -372,7 +367,7 @@ window.buildStrategicBuyReport = function(modalEl, reportId) {
                         </h2>
                         <div id="${collapseId}" class="accordion-collapse collapse" data-bs-parent="#sfbAnalysisAccordion">
                             <div class="accordion-body bg-light p-4">
-                                ${nonDiscountWarning}
+                                ${noCostWarning}
                                 ${priceWarningAlert}
                                 <div class="row mb-4">
                                     <div class="col-md-3 border-end">
@@ -388,7 +383,7 @@ window.buildStrategicBuyReport = function(modalEl, reportId) {
                                         <h4 class="mb-0 text-success">${res.netToOrder}</h4>
                                     </div>
                                     <div class="col-md-3">
-                                        <h6 class="text-muted text-uppercase small fw-bold">PO Cost (@ ${moneyFmt.format(res.unitCost)})</h6>
+                                        <h6 class="text-muted text-uppercase small fw-bold">PO Cost (@ ${costLabel} ${moneyFmt.format(res.unitCost)})</h6>
                                         <h4 class="mb-0 text-dark">${moneyFmt.format(res.costToOrder)}</h4>
                                     </div>
                                 </div>

@@ -1020,7 +1020,7 @@ function showProductInfoModal(encodedPartNumber) {
 
   fieldsToShow.forEach(field => {
     let displayName = field === "CountryOfOrigin" ? "Country of Origin"
-      : field === "UnitCost" ? "Unit Cost (Odoo)"
+      : field === "UnitCost" ? `${new Date().getFullYear()} Cost`
       : field.replace(/([A-Z])/g, ' $1').trim();
     const value = product[field];
     let displayValue;
@@ -1282,7 +1282,7 @@ async function selectProduct(encodedPartNumber, options = {}) {
 
       if (odooUnitCost > 0 && baseUnitCost > 0 && Math.abs(costChange) >= 0.005) {
         const isIncrease = costChange > 0;
-        const tooltipHtml = `Current&nbsp;Odoo&nbsp;cost: $${odooUnitCost.toFixed(2)}<br>
+        const tooltipHtml = `${new Date().getFullYear()}&nbsp;Cost: $${odooUnitCost.toFixed(2)}<br>
                              ${isIncrease ? 'Up' : 'Down'} $${Math.abs(costChange).toFixed(2)} from last purchase`;
 
         unitCostCellContent += `
