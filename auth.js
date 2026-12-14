@@ -37,7 +37,6 @@ const msalConfig = {
 
 // Scopes
 const contactUpdateScope = `api://${msalConfig.auth.clientId}/Contacts.Update`;
-const companyResearchScope = `api://${msalConfig.auth.clientId}/Company.Research`;
 const graphScopes = [
     "User.Read", "Files.ReadWrite.All", "Sites.ReadWrite.All", 
     "OrgContact.Read.All", "Mail.Send.Shared", "Mail.Read", "User.ReadBasic.All"
@@ -233,6 +232,5 @@ async function getScopedAccessToken(scopes, forceRefresh = false) {
 
 async function getAccessToken() { return getScopedAccessToken(graphScopes); }
 async function getApiAccessToken() { return getScopedAccessToken([contactUpdateScope]); }
-async function getLLMAccessToken() { return getScopedAccessToken([companyResearchScope]); }
 
 window.authenticatedFetch = authenticatedFetch;

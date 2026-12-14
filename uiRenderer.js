@@ -427,72 +427,6 @@ async function handleContactMerge(buttonElement, correctCompanyName, mismatchedC
   }
 }
 
-/**
- * Handles the user clicking "Save" on the AI-suggested details.
- * @param {string} customerName - The name of the customer being updated.
- * @param {object} finalDetails - The complete, merged details object to save.
- */
-async function confirmAndSaveChanges(customerName, finalDetails) {
-  const confirmationBox = document.getElementById('aiConfirmationBox');
-  if (!confirmationBox) return;
-
-  // 1. Show a saving state
-  // (Static HTML is safe to set via innerHTML)
-  confirmationBox.innerHTML = `
-          <div class="d-flex align-items-center text-primary">
-              <div class="spinner-border spinner-border-sm me-2" role="status"></div>
-              <span>Saving details...</span>
-          </div>`;
-
-  try {
-    // 2. Call the contactUtils function to perform the update
-    await contactUtils.updateCustomerDetails(customerName, finalDetails);
-
-    // 3. Update the global state
-    window.currentCustomerInfo = finalDetails;
-
-    // 4. Show success and then fade out
-    confirmationBox.innerHTML = `
-              <div class="text-success fw-bold">
-                  <i class="fas fa-check-circle me-2"></i>Details Saved!
-              </div>`;
-
-    setTimeout(() => {
-      confirmationBox.style.opacity = '0';
-      setTimeout(() => {
-        confirmationBox.style.display = 'none';
-        confirmationBox.innerHTML = ''; // Clear content
-      }, 300); 
-    }, 2000); 
-
-  } catch (error) {
-    console.error("Failed to save customer details:", error);
-
-    // 5. Show an error state (Refactored for Best Practice)
-    
-    // Create the container div
-    const errorContainer = document.createElement('div');
-    errorContainer.className = 'text-danger';
-    
-    // Add the static text and icon
-    errorContainer.innerHTML = '<i class="fas fa-times-circle me-2"></i>Save Failed.';
-
-    // Create the button programmatically
-    const retryBtn = document.createElement('button');
-    retryBtn.className = 'btn btn-sm btn-outline-secondary ms-2';
-    retryBtn.textContent = 'Retry';
-
-    // Attach the event listener directly. 
-    // This safely uses the variables from the outer scope without string escaping.
-    retryBtn.onclick = function() {
-        UIrenderer.confirmAndSaveChanges(customerName, finalDetails);
-    };
-
-    // Assemble and render
-    errorContainer.appendChild(retryBtn);
-    confirmationBox.replaceChildren(errorContainer);
-  }
-}
 
 
 // Handle Customer Selection for Customer Info Tab
@@ -505,10 +439,6 @@ async function selectCustomerInfo(customerName) {
   document.getElementById("customerFieldsContainer").classList.remove('customer-info-content-hidden');
   document.getElementById("contactCardsContainer").classList.remove('customer-info-content-hidden');
 
-  // Hide and clear the confirmation box from any previous selection
-  const confirmationBox = document.getElementById('aiConfirmationBox');
-  confirmationBox.style.display = 'none';
-  confirmationBox.innerHTML = '';
 
   // --- IMMEDIATE UI UPDATES ---
   // Fetch and display everything we already have, right away.
@@ -520,7 +450,7 @@ async function selectCustomerInfo(customerName) {
   updateOrderTable("customerInfoOrderHistoryTable");
 
   // 2. Fetch existing details and display them immediately
-  let customerDetails = (await contactUtils.getCustomerDetails(customerName)) || {};
+  const customerDetails = (await contactUtils.getCustomerDetails(customerName)) || {};
   window.currentCustomerInfo = customerDetails;
 
   document.getElementById("customerLocation").textContent = customerDetails.location || "N/A";
@@ -546,113 +476,6 @@ async function selectCustomerInfo(customerName) {
   // 4. Render Contacts
   renderContactCards(customerName);
 
-
-  // --- ASYNCHRONOUS ENHANCEMENT ---
-  // Now, check if we need to fetch more data in the background.
-
-  const needsResearch = !customerDetails.location || !customerDetails.business || !customerDetails.type || !customerDetails.website;
-
-  if (needsResearch) {
-    // --- UI CUE: Show spinners for fields that are being researched ---
-    const fieldsToResearch = {
-      location: !customerDetails.location,
-      business: !customerDetails.business,
-      type: !customerDetails.type,
-      website: !customerDetails.website
-    };
-
-    Object.keys(fieldsToResearch).forEach(fieldKey => {
-      if (fieldsToResearch[fieldKey]) {
-        const el = document.getElementById(`customer${fieldKey.charAt(0).toUpperCase() + fieldKey.slice(1)}`);
-        if (el) {
-          el.innerHTML = `
-              <div class="spinner-border spinner-border-sm text-primary" role="status">
-                <span class="visually-hidden">Loading...</span>
-              </div>`;
-        }
-      }
-    });
-
-    // This async function runs in the background without blocking the UI
-    (async () => {
-      try {
-        console.log(`[selectCustomerInfo] Missing info for ${customerName}. Starting background research.`);
-        const researchResults = await contactUtils.getCompanyResearch(customerName);
-
-        // If research fails or returns nothing, just reset the UI to original state (remove spinners).
-        if (!researchResults) {
-          document.getElementById("customerLocation").textContent = customerDetails.location || "N/A";
-          document.getElementById("customerBusiness").textContent = customerDetails.business || "N/A";
-          document.getElementById("customerType").textContent = customerDetails.type || "N/A";
-          document.getElementById("customerWebsite").innerHTML = asLink(customerDetails.website);
-          return;
-        }
-
-        let updated = false;
-        const updatedFields = {};
-
-        // Map research results
-        if (!customerDetails.website && researchResults.website) { updatedFields.website = researchResults.website; updated = true; }
-        if (!customerDetails.business && researchResults.businessType) { updatedFields.business = researchResults.businessType; updated = true; }
-        else if (!customerDetails.business && researchResults.description) { updatedFields.business = researchResults.description; updated = true; }
-        if (!customerDetails.location && researchResults.country) { updatedFields.location = researchResults.country; updated = true; }
-        if (!customerDetails.type && researchResults.industry) { updatedFields.type = researchResults.industry; updated = true; }
-
-      if (updated) {
-          const disclaimer = "AI-suggested data may be inaccurate.";
-          updatedFields.remarks = customerDetails.remarks ? `${customerDetails.remarks}\n${disclaimer}` : disclaimer;
-
-          const finalDetails = { ...customerDetails, ...updatedFields };
-
-          // Update UI immediately with the *suggested* data
-          console.log("[selectCustomerInfo] Research complete. Displaying suggestions:", updatedFields);
-          document.getElementById("customerLocation").textContent = finalDetails.location || "N/A";
-          document.getElementById("customerBusiness").textContent = finalDetails.business || "N/A";
-          document.getElementById("customerType").textContent = finalDetails.type || "N/A";
-          document.getElementById("customerRemarks").textContent = finalDetails.remarks || "N/A";
-          document.getElementById("customerWebsite").innerHTML = asLink(finalDetails.website);
-
-          confirmationBox.innerHTML = ''; // Clear previous content
-          
-          const wrapper = document.createElement('div');
-          wrapper.className = 'd-flex justify-content-between align-items-center';
-          
-          const textDiv = document.createElement('div');
-          textDiv.innerHTML = '<i class="fas fa-robot me-2 text-primary"></i><span class="fw-bold">AI found new details. Are they correct?</span>';
-          
-          const saveBtn = document.createElement('button');
-          saveBtn.className = 'btn btn-sm btn-primary';
-          saveBtn.innerHTML = '<i class="fas fa-save me-1"></i> Save';
-          
-          // Directly attach the event listener. 
-          // 'customerName' and 'finalDetails' are captured from the closure safely.
-          saveBtn.onclick = () => UIrenderer.confirmAndSaveChanges(customerName, finalDetails);
-          
-          wrapper.appendChild(textDiv);
-          wrapper.appendChild(saveBtn);
-          confirmationBox.appendChild(wrapper);
-
-
-          confirmationBox.style.display = 'block';
-          confirmationBox.style.opacity = '1';
-        } else {
-          // No updates were found, so just reset the UI to its original state (remove spinners)
-          document.getElementById("customerLocation").textContent = customerDetails.location || "N/A";
-          document.getElementById("customerBusiness").textContent = customerDetails.business || "N/A";
-          document.getElementById("customerType").textContent = customerDetails.type || "N/A";
-          document.getElementById("customerWebsite").innerHTML = asLink(customerDetails.website);
-        }
-
-      } catch (error) {
-        console.error("Error during background company research:", error);
-        // On error, also reset the UI to its original state (remove spinners)
-        document.getElementById("customerLocation").textContent = customerDetails.location || "N/A";
-        document.getElementById("customerBusiness").textContent = customerDetails.business || "N/A";
-        document.getElementById("customerType").textContent = customerDetails.type || "N/A";
-        document.getElementById("customerWebsite").innerHTML = asLink(customerDetails.website);
-      }
-    })();
-  }
 }
 
 /**
@@ -1682,7 +1505,6 @@ window.UIrenderer = {
   selectCustomer, // Expose selectCustomer for the Search tab
   selectCustomerInfo, // Expose selectCustomerInfo for the Customer Info tab
   handleContactMerge, // Expose the new merge handler
-  confirmAndSaveChanges, // Expose the new save handler
   showProductInfoModal,
   showCompetitorPricingModal,
   toggleHistoryRow
