@@ -119,8 +119,7 @@ window.buildLapsedCustomersReport = function buildLapsedCustomersReport(modalEl,
             finalReportData.push(row);
 
             // Fetch and insert up to 3 exact contacts
-            const companyKey = row['Customer Name'].trim().toLowerCase();
-            const contacts = orgContacts.get(companyKey) || [];
+            const contacts = window.contactUtils ? window.contactUtils.getCompanyContacts(row['Customer Name']) : [];
             
             if (contacts.length > 0) {
                 contacts.slice(0, 3).forEach(contact => {

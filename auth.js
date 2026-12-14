@@ -36,10 +36,11 @@ const msalConfig = {
 };
 
 // Scopes
-const contactUpdateScope = `api://${msalConfig.auth.clientId}/Contacts.Update`;
+// Token for bw-backend endpoints that need a signed-in user (App Service Authentication), e.g. /odoo/customers.
+const bwApiScope = `api://${msalConfig.auth.clientId}/Contacts.Update`;
 const graphScopes = [
     "User.Read", "Files.ReadWrite.All", "Sites.ReadWrite.All", 
-    "OrgContact.Read.All", "Mail.Send.Shared", "Mail.Read", "User.ReadBasic.All"
+    "Mail.Send.Shared", "Mail.Read", "User.ReadBasic.All"
 ];
 
 let msalInstance = null;
@@ -231,6 +232,20 @@ async function getScopedAccessToken(scopes, forceRefresh = false) {
 }
 
 async function getAccessToken() { return getScopedAccessToken(graphScopes); }
-async function getApiAccessToken() { return getScopedAccessToken([contactUpdateScope]); }
+
+// Unlike getScopedAccessToken, a refusal here never signs the user out: without this token only the
+// customer data is missing (for example until the scope has been consented in Entra).
+async function getBwApiToken() {
+    if (!msalInstance || !authReady) await initializeAuth();
+    const account = msalInstance.getActiveAccount() || msalInstance.getAllAccounts()[0];
+    if (!account) return null;
+    try {
+        const response = await msalInstance.acquireTokenSilent({ scopes: [bwApiScope], account });
+        return response.accessToken;
+    } catch (error) {
+        console.warn("[Token] No token for the BW backend API; customer data will not refresh.", error);
+        return null;
+    }
+}
 
 window.authenticatedFetch = authenticatedFetch;

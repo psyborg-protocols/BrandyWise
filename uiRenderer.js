@@ -372,58 +372,13 @@ async function selectCustomer(customerName) {
   const details = await contactUtils.getCustomerDetails(customerName);
   if (details) {
     const toggle = document.getElementById("pricingToggle");
-    const isDistributor = String(details.business).trim().toLowerCase() === "distributor";
+    const isDistributor = details.customerType === "reseller"; // Customer Type in Odoo
     toggle.checked = isDistributor;
     // Update the label based on the toggle state
     toggle.dispatchEvent(new Event('change'));
 
     // Optionally update pricing table if product is already selected
     if (window.currentProduct) updatePricingTable(window.currentProduct);
-  }
-}
-
-/**
- * Handles the logic for merging/updating contacts when the user confirms.
- * This version is designed to work with the accordion UI.
- * @param {HTMLElement} buttonElement - The button that was clicked.
- * @param {string} correctCompanyName - The company name from Sales data.
- * @param {string} mismatchedCompanyName - The company name found in the GAL.
- */
-async function handleContactMerge(buttonElement, correctCompanyName, mismatchedCompanyName) {
-  const actionDiv = buttonElement.parentElement;
-  if (!actionDiv) return;
-
-  // 1. Show spinner UI
-  actionDiv.innerHTML = `
-          <div class="d-flex align-items-center text-primary">
-              <div class="spinner-border spinner-border-sm me-2" role="status"></div>
-              <span>Updating contacts...</span>
-          </div>`;
-
-  try {
-    // 2. Delegate data logic to dataLoader
-    await contactUtils.mergeOrganizationContacts(correctCompanyName, mismatchedCompanyName);
-
-    // 3. Handle Success UI
-    actionDiv.innerHTML = `<div class="text-success fw-bold"><i class="fas fa-check-circle me-2"></i>Contacts updated successfully!</div>`;
-    const accordionItem = actionDiv.closest('.accordion-item');
-    if (accordionItem) {
-      const headerButton = accordionItem.querySelector('.accordion-button');
-      headerButton.classList.add('text-muted');
-      headerButton.innerHTML += ` <span class="badge bg-success ms-auto">Updated</span>`;
-    }
-
-
-  } catch (error) {
-    // 4. Handle Error UI
-    console.error("Failed to update contacts:", error);
-    const safeCorrectName = correctCompanyName.replace(/'/g, "\\'");
-    const safeMismatchedName = mismatchedCompanyName.replace(/'/g, "\\'");
-    actionDiv.innerHTML = `
-              <div class="text-danger">
-                  <i class="fas fa-times-circle me-2"></i>Update Failed.
-                  <button class="btn btn-sm btn-outline-secondary ms-2" onclick="UIrenderer.handleContactMerge(this, '${safeCorrectName}', '${safeMismatchedName}')">Retry</button>
-              </div>`;
   }
 }
 
@@ -458,6 +413,9 @@ async function selectCustomerInfo(customerName) {
   document.getElementById("customerType").textContent = customerDetails.type || "N/A";
   document.getElementById("customerRemarks").textContent = customerDetails.remarks || "N/A";
   document.getElementById("customerWebsite").innerHTML = asLink(customerDetails.website);
+  document.getElementById("customerOdooLink").innerHTML = customerDetails.odooUrl
+    ? `<a href="${contactUtils.escapeHtml(customerDetails.odooUrl)}" target="_blank" rel="noopener">Open in Odoo</a>`
+    : '<span class="text-muted">Not found in Odoo</span>';
 
   // 3. Render Sales Chart
   const salesByYear = (window.dataStore.Sales?.dataframe || [])
@@ -483,85 +441,71 @@ async function selectCustomerInfo(customerName) {
  * This is separated to be called after the initial customer details are rendered.
  * @param {string} customerName The name of the customer.
  */
+function contactCardHtml(c, extraClass = "") {
+  const esc = contactUtils.escapeHtml;
+  const badge = c.Type === "invoice" ? ' <span class="badge bg-secondary">Billing</span>' : "";
+  return `
+          <div class="contact-card ${extraClass}">
+            <h6>${esc(c.Name || "N/A")}${badge}</h6>
+            ${c.Title ? `<p><strong>Title:</strong> ${esc(c.Title)}</p>` : ""}
+            <p><strong>Email:</strong> ${c.Email ? emailLink(esc(c.Email)) : "N/A"}</p>
+            ${c.Phone ? `<p><strong>Phone:</strong> ${esc(c.Phone)}</p>` : ""}
+          </div>`;
+}
+
 function renderContactCards(customerName) {
   const contactCardsContainer = document.getElementById("contactCardsContainer");
-  const orgContacts = window.dataStore.OrgContacts; // This is a Map
-  const companyKey = customerName.trim().toLowerCase();
-
-  if (orgContacts && orgContacts.has(companyKey)) {
-    const contacts = orgContacts.get(companyKey);
-    contactCardsContainer.innerHTML = contacts.map(c => `
-          <div class="contact-card">
-            <h6>${c.Name || "N/A"}</h6>
-            <p><strong>Title:</strong> ${c.Title || "N/A"}</p>
-            <p><strong>Email:</strong> ${emailLink(c.Email)}</p>
-          </div>
-        `).join("");
-  } else {
-    // Fuzzy search for potential mismatches
-    if (orgContacts && orgContacts.size > 0) {
-      const matches = contactUtils.findPotentialMatches(customerName, orgContacts);
-
-      if (matches.length > 0) {
-        const safeCorrectName = customerName.replace(/'/g, "\\'");
-        const accordionId = `mergeAccordion-${safeCorrectName.replace(/[^a-zA-Z0-9]/g, '')}`;
-
-        const accordionItemsHTML = matches.map((match, index) => {
-          const mismatchedName = match.item;
-          const contactsUnderMismatch = orgContacts.get(mismatchedName);
-          const safeMismatchedName = mismatchedName.replace(/'/g, "\\'");
-          const contactCount = contactsUnderMismatch.length;
-          const contactOrContacts = contactCount === 1 ? 'contact' : 'contacts';
-          const collapseId = `collapse-${accordionId}-${index}`;
-
-          return `
-                  <div class="accordion-item">
-                      <h2 class="accordion-header" id="heading-${collapseId}">
-                          <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#${collapseId}" aria-expanded="false" aria-controls="${collapseId}">
-                              <strong>${mismatchedName}</strong>&nbsp;(${contactCount} ${contactOrContacts} found)
-                          </button>
-                      </h2>
-                      <div id="${collapseId}" class="accordion-collapse collapse" aria-labelledby="heading-${collapseId}" data-bs-parent="#${accordionId}">
-                          <div class="accordion-body">
-                              <p>The following contacts will be updated to match the sales name "<strong>${customerName}</strong>":</p>
-                              <div class="mb-3">
-                                  ${contactsUnderMismatch.map(c => `
-                                      <div class="contact-card bg-light border-warning mb-2 py-2">
-                                          <h6>${c.Name}</h6>
-                                          <p class="mb-0 small"><strong>Email:</strong> ${c.Email}</p>
-                                      </div>
-                                  `).join('')}
-                              </div>
-                              <div class="merge-actions">
-                                  <button class="btn btn-primary" onclick="UIrenderer.handleContactMerge(this, '${safeCorrectName}', '${safeMismatchedName}')">
-                                      <i class="fas fa-sync-alt me-2"></i>Update ${contactCount} ${contactOrContacts}
-                                  </button>
-                              </div>
-                          </div>
-                      </div>
-                  </div>`;
-        }).join('');
-
-        const mergeUIHTML = `
-              <div class="card mt-3">
-                  <div class="card-header bg-light">
-                      <i class="fas fa-search me-2 text-primary"></i>
-                      <strong>No exact contact match found. Did you mean?</strong>
-                  </div>
-                  <div class="accordion" id="${accordionId}">
-                      ${accordionItemsHTML}
-                  </div>
-              </div>`;
-
-        contactCardsContainer.innerHTML = mergeUIHTML;
-
-      } else {
-        contactCardsContainer.innerHTML = '<p class="text-muted fst-italic">No contacts found in GAL for this company.</p>';
-      }
-    } else {
-      contactCardsContainer.innerHTML = '<p class="text-muted fst-italic">Contact data is not available.</p>';
-    }
+  const orgContacts = window.dataStore.OrgContacts; // Map: company key -> contacts (from Odoo)
+  if (!orgContacts) {
+    contactCardsContainer.innerHTML = '<p class="text-muted fst-italic">Contact data is not available.</p>';
+    return;
   }
+
+  const contacts = contactUtils.getCompanyContacts(customerName);
+  if (contacts.length > 0) {
+    contactCardsContainer.innerHTML = contacts.map(c => contactCardHtml(c)).join("");
+    return;
+  }
+
+  // No contacts under this name: show similar companies in Odoo, read-only.
+  const matches = contactUtils.findPotentialMatches(customerName, orgContacts);
+  if (matches.length === 0) {
+    contactCardsContainer.innerHTML = '<p class="text-muted fst-italic">No contacts in Odoo for this company.</p>';
+    return;
+  }
+  const info = window.dataStore.CompanyInfo?.dataframe || {};
+  const accordionId = `similarAccordion-${customerName.replace(/[^a-zA-Z0-9]/g, "")}`;
+  const items = matches.map((match, index) => {
+    const people = orgContacts.get(match.item) || [];
+    const details = info[match.item] || {};
+    const label = contactUtils.escapeHtml(details.company || match.item);
+    const collapseId = `collapse-${accordionId}-${index}`;
+    const odooLink = details.odooUrl
+      ? `<p class="small mb-2"><a href="${contactUtils.escapeHtml(details.odooUrl)}" target="_blank" rel="noopener">Open in Odoo</a></p>` : "";
+    return `
+          <div class="accordion-item">
+            <h2 class="accordion-header" id="heading-${collapseId}">
+              <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#${collapseId}" aria-expanded="false" aria-controls="${collapseId}">
+                <strong>${label}</strong>&nbsp;(${people.length} ${people.length === 1 ? "contact" : "contacts"})
+              </button>
+            </h2>
+            <div id="${collapseId}" class="accordion-collapse collapse" aria-labelledby="heading-${collapseId}" data-bs-parent="#${accordionId}">
+              <div class="accordion-body">
+                ${odooLink}
+                ${people.map(c => contactCardHtml(c, "bg-light mb-2 py-2")).join("")}
+              </div>
+            </div>
+          </div>`;
+  }).join("");
+
+  contactCardsContainer.innerHTML = `
+          <div class="card mt-3">
+            <div class="card-header bg-light">
+              <i class="fas fa-search me-2 text-primary"></i>
+              <strong>No contacts under this name in Odoo. Similar companies:</strong>
+            </div>
+            <div class="accordion" id="${accordionId}">${items}</div>
+          </div>`;
 }
 
 
@@ -1504,7 +1448,6 @@ window.UIrenderer = {
   orderRowClicked,
   selectCustomer, // Expose selectCustomer for the Search tab
   selectCustomerInfo, // Expose selectCustomerInfo for the Customer Info tab
-  handleContactMerge, // Expose the new merge handler
   showProductInfoModal,
   showCompetitorPricingModal,
   toggleHistoryRow

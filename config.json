@@ -55,18 +55,6 @@
   },
   {
     "directory": "Brandywine Collaborate Team Site Folder/Customers, Orders",
-    "filenamePrefix": "Customer Contacts 2025",
-    "columns": [
-      "Company", "2019 Sales", "2020 Sales", "2021 Sales", "2022 Sales",
-      "2023 Sales", "2024 Sales", "2025 Sales",
-      "Location", "Business", "Type", "Special Discount", "Remarks", "Website"
-    ],
-    "skipRows": 1,
-    "sheetName": "Companies (Ranked)",
-    "dataKey": "CompanyInfo"
-  },
-  {
-    "directory": "Brandywine Collaborate Team Site Folder/Customers, Orders",
     "filenamePrefix": "Brandywine_Orders",
     "sheetName": "Orders",
     "partialLoad": true,

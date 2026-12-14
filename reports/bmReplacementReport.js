@@ -21,7 +21,6 @@ window.buildBMReplacementReport = function buildBMReplacementReport(
         // Access the necessary data stores, providing empty objects as fallbacks.
         const equivalents = dataStore.Equivalents?.dataframe || {};
         const salesData = dataStore.Sales?.dataframe || [];
-        const orgContacts = dataStore.OrgContacts || new Map();
 
 
         if (!salesData.length) {
@@ -68,18 +67,10 @@ window.buildBMReplacementReport = function buildBMReplacementReport(
         };
 
 
-        // --- 1. Build the Contact Lookup Map from Organizational Contacts (GAL) ---
-        const contactInfoByName = {};
-
-        // Use organizational contacts (GAL) as the single source for contact info.
-        orgContacts.forEach((contacts, companyName) => {
-            const lowerCaseName = companyName.toLowerCase();
-            if (contacts && contacts.length > 0) {
-                contactInfoByName[lowerCaseName] = contacts
-                    .map(c => ({ name: c.Name, email: c.Email || c.mail }))
-                    .filter(c => c.email); // Only include contacts with an email
-            }
-        });
+        // --- 1. Contacts with an email, from Odoo (looked up by the sales name) ---
+        const contactsFor = (company) => (window.contactUtils ? window.contactUtils.getCompanyContacts(company) : [])
+            .map(c => ({ name: c.Name, email: c.Email }))
+            .filter(c => c.email);
 
 
         // --- 2. Pre-calculate 12-Month Sales Info (Total Revenue and Revenue per Company) ---
@@ -171,7 +162,7 @@ window.buildBMReplacementReport = function buildBMReplacementReport(
 
             if (sortedCompanies.length > 0) {
                 sortedCompanies.forEach(([company, companyRevenue]) => {
-                    const contacts = contactInfoByName[company.toLowerCase()] || [];
+                    const contacts = contactsFor(company);
                     const companyRowData = [
                         '', // Indent
                         '', // Indent

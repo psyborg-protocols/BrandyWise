@@ -41,6 +41,30 @@ async function loadOdooInventory(ds) {
 }
 
 /**
+ * Loads companies and contacts from Odoo through the backend (signed-in users only) into
+ * dataStore.CompanyInfo / OrgContacts / CompanyAliases. The raw answer is cached; on failure the
+ * cached copy stays in place.
+ */
+async function loadOdooCustomers(ds) {
+  try {
+    const token = await getBwApiToken();
+    if (!token) throw new Error("no token for the backend API");
+    const response = await fetch(`${BW_BACKEND_BASE_URL}/odoo/customers?code=${BW_BACKEND_CODE}`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+    }
+    const payload = await response.json();
+    const counts = window.contactUtils.applyCustomerData(payload, ds);
+    await idbUtil.setDataset("OdooCustomersData", payload);
+    console.log(`[Customers] ${counts.companies} companies (${counts.withContacts} with contacts) loaded from Odoo.`);
+  } catch (err) {
+    console.error("[Customers] Odoo customers load failed; keeping cached data.", err);
+  }
+}
+
+/**
  * Fetches confirmed Odoo purchase-order lines through the backend, in the Purchases sheet's
  * column names (tagged Source: "Odoo"). Returns [] on failure so the sheet alone still loads.
  */
@@ -115,6 +139,7 @@ async function processFiles() {
     const ds = window.dataStore;
     const inventoryLoad = loadOdooInventory(ds); // runs alongside the workbook downloads
     const odooPurchasesLoad = loadOdooPurchases();
+    const customersLoad = loadOdooCustomers(ds);
 
     for (const rows of byWorkbook.values()) {
       const firstRow = rows[0];
@@ -276,15 +301,6 @@ async function processFiles() {
           continue;
         }
 
-        if (key === "CompanyInfo") {
-          const map = window.contactUtils.normaliseCompanyInfo(frame);
-          const stored = { dataframe: map, metadata: md };
-          ds[key] = stored;
-          await idbUtil.setDataset(storageKey, stored);
-          console.log(`[CompanyInfo] ${Object.keys(map).length} companies loaded with core info.`);
-          continue;
-        }
-
         let cleaned = frame;
         if (key === "Sales") {
           cleaned = filterOutValues(fillDownColumn(frame, "Customer"), "Product_Service", DISALLOWED_PRODUCTS);
@@ -321,7 +337,7 @@ async function processFiles() {
     }
 
     await inventoryLoad;
-    ds["OrgContacts"] = await window.contactUtils.fetchAndProcessOrgContacts(token);
+    await customersLoad;
 
     document.dispatchEvent(new Event("reports-ready"));
 

@@ -2,7 +2,7 @@
 // app.js
 // ---------------------------------------------
 
-const APP_VERSION = "1.2.5"; // Inventory now loads from Odoo (clears the cached workbook copy)
+const APP_VERSION = "1.3.0"; // Companies and contacts now load from Odoo (clears the cached workbook and Microsoft 365 contacts)
 
 // 1. Extract File Link logic so it can be called dynamically
 window.exposeFileLinks = () => {
@@ -76,16 +76,13 @@ document.addEventListener("DOMContentLoaded", async function () {
             
             // Load remaining cache entries...
             window.dataStore["PriceRaise"] = await idbUtil.getDataset("PriceRaiseData");
-            window.dataStore["CompanyInfo"] = await idbUtil.getDataset("CompanyInfoData");
             window.dataStore["Equivalents"] = await idbUtil.getDataset("EquivalentsData");
             window.dataStore["Orders"] = await idbUtil.getDataset("OrdersData");
             window.dataStore["Samples"] = await idbUtil.getDataset("SamplesData");
             window.dataStore["Purchases"] = await idbUtil.getDataset("PurchasesData");
             
-            const cachedOrgContacts = await idbUtil.getDataset("OrgContactsData");
-            if (cachedOrgContacts) {
-                window.dataStore["OrgContacts"] = new Map(Object.entries(cachedOrgContacts));
-            }
+            const cachedCustomers = await idbUtil.getDataset("OdooCustomersData");
+            if (cachedCustomers) window.contactUtils.applyCustomerData(cachedCustomers);
 
             if (cachedDB.metadata?.webUrl) window.dataStore.fileLinks["DB"] = cachedDB.metadata.webUrl;
             if (cachedSales.metadata?.webUrl) window.dataStore.fileLinks["Sales"] = cachedSales.metadata.webUrl;

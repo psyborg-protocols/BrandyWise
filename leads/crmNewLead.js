@@ -349,28 +349,11 @@ const CRMNewLead = {
         const input = document.getElementById("nlCompany");
         const dropdown = document.getElementById("nlCompanyDropdown");
         
-        // 1. Get Data Sources
-        const contactsMap = window.dataStore?.OrgContacts || new Map();
+        // 1. Every company in Odoo (CompanyInfo is keyed by lower-case name and holds the display name)
         const infoMap = window.dataStore?.CompanyInfo?.dataframe || {};
-        
-        // 2. Gather all unique keys (normalized lowercase)
-        const allKeys = new Set([
-            ...contactsMap.keys(),
-            ...Object.keys(infoMap)
-        ]);
-
-        // 3. Create a lookup list of objects for display
-        const companyList = Array.from(allKeys).map(key => {
-            // Priority 1: Use the "pretty" casing from your new dataLoader change
-            let display = infoMap[key]?.company;
-            
-            // Priority 2: Fallback for OrgContacts-only companies (Title Case the key)
-            if (!display) {
-                display = key.replace(/\b\w/g, l => l.toUpperCase());
-            }
-
-            return { id: key, display: display };
-        }).sort((a, b) => a.display.localeCompare(b.display));
+        const companyList = Object.entries(infoMap)
+            .map(([key, details]) => ({ id: key, display: details.company || key }))
+            .sort((a, b) => a.display.localeCompare(b.display));
 
         const doFilter = () => {
             const val = input.value.trim().toLowerCase();
@@ -411,24 +394,21 @@ const CRMNewLead = {
         document.getElementById("nlCompany").value = name; 
         document.getElementById("nlCompanyDropdown").style.display = 'none';
 
-        // Attempt to auto-fill contact info from OrgContacts
-        const contactsMap = window.dataStore?.OrgContacts;
-        if (contactsMap && contactsMap.has(name.toLowerCase())) {
-            const contacts = contactsMap.get(name.toLowerCase());
-            // If there's exactly one contact, fill it
-            if (contacts.length > 0) {
-                const c = contacts[0];
-                const fn = document.getElementById('nlFirstName');
-                const ln = document.getElementById('nlLastName');
-                const em = document.getElementById('nlEmail');
-                
-                // Only fill if empty
-                if (!em.value && c.Email) em.value = c.Email;
-                if ((!fn.value && !ln.value) && c.Name) {
-                    const parts = c.Name.split(' ');
-                    fn.value = parts[0];
-                    if (parts.length > 1) ln.value = parts.slice(1).join(' ');
-                }
+        // Auto-fill from the company's first person in Odoo (named, with an email)
+        const contacts = (window.contactUtils?.getCompanyContacts(name) || [])
+            .filter(c => c.Type === 'contact' && c.Email);
+        if (contacts.length > 0) {
+            const c = contacts[0];
+            const fn = document.getElementById('nlFirstName');
+            const ln = document.getElementById('nlLastName');
+            const em = document.getElementById('nlEmail');
+
+            // Only fill if empty
+            if (!em.value && c.Email) em.value = c.Email;
+            if ((!fn.value && !ln.value) && c.Name) {
+                const parts = c.Name.split(' ');
+                fn.value = parts[0];
+                if (parts.length > 1) ln.value = parts.slice(1).join(' ');
             }
         }
     },

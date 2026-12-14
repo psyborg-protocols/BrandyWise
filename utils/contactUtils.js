@@ -1,250 +1,171 @@
 /**
- * Utility functions for contact matching and management.
+ * Company and contact data, from Odoo through bw-backend (GET /api/odoo/customers).
+ *
+ * Builds the shapes the rest of the app uses:
+ *   dataStore.CompanyInfo   = { dataframe: { <key>: details }, metadata }     customer panel, pricing toggle, lead form
+ *   dataStore.OrgContacts   = Map(<key> -> [{ id, Name, Title, Email, Phone, Type }])   contact cards, reports
+ *   dataStore.CompanyAliases = { names: { <lower-case name>: <key> }, normalized: { <normalized name>: <key> } }
+ *
+ * <key> is the company's QuickBooks name when Odoo has the link (sales use QuickBooks names), else its
+ * Odoo name, lower-cased. Look companies up with getCustomerDetails / getCompanyContacts, which also
+ * try the other spellings ("ES Windows" finds "ES Windows, LLC").
  */
 
-function findPotentialMatches(customerName, orgContacts=window.dataStore.orgContacts, limit = 3) {
-    if (!orgContacts || orgContacts.size === 0) {
-        return [];
-    }
+const WORKBOOK_NOTE_PREFIX = /^From the Customer Contacts 2025 workbook:\s*/gm;
+const CUSTOMER_TYPE_LABELS = { reseller: "Reseller", end_user: "End User" };
+const CONTACT_TYPE_ORDER = { contact: 0, invoice: 1, other: 2, delivery: 3 };
 
-    const normalizeName = (name) => {
-        return name.toLowerCase()
-                .replace(/&/g, ' and ')
-                .replace(/[^\w\s]/g, ' ')
-                .replace(/\b(corporation|corpor|corp|incorporated|inc|llc|ltd|limited|company|co|the|and|of)\b/g, '')
-                .replace(/\s+/g, ' ')
-                .trim();
-    };
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+}
 
-    const rawSearchKey = customerName.trim().toLowerCase();
-    const normalizedSearchKey = normalizeName(rawSearchKey);
-    const searchKey = normalizedSearchKey.length > 0 ? normalizedSearchKey : rawSearchKey;
+function squashName(name) {
+  return String(name || "").trim().replace(/\s+/g, " ").toLowerCase();
+}
 
-    const allCompanyNames = Array.from(orgContacts.keys()).map(name => ({
-        original: name,
-        searchable: normalizeName(name) || name
-    }));
-    
-    const options = {
-        includeScore: true,
-        threshold: 0.4,
-        ignoreLocation: true,
-        keys: [
-            { name: 'searchable', weight: 2 },
-            { name: 'original', weight: 1 }
-        ]
-    };
-    
-    const fuse = new Fuse(allCompanyNames, options);
-    let rawResults = fuse.search(searchKey);
+function normalizeCompanyName(name) {
+  return String(name || "").toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^\w\s]/g, " ")
+    .replace(/\b(corporation|corpor|corp|incorporated|inc|llc|ltd|limited|company|co|the|and|of)\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
-    rawResults.forEach(result => {
-        const targetRaw = result.item.original.toLowerCase();
-        const targetNorm = result.item.searchable;
-        
-        const isSubstring = targetRaw.includes(rawSearchKey) || 
-                            rawSearchKey.includes(targetRaw) ||
-                            targetNorm.includes(searchKey) ||
-                            searchKey.includes(targetNorm);
+function findPotentialMatches(customerName, orgContacts = window.dataStore.OrgContacts, limit = 3) {
+  if (!orgContacts || orgContacts.size === 0) return [];
 
-        if (isSubstring) {
-            result.score = result.score * 0.1; 
-        }
-    });
+  const rawSearchKey = customerName.trim().toLowerCase();
+  const normalizedSearchKey = normalizeCompanyName(rawSearchKey);
+  const searchKey = normalizedSearchKey.length > 0 ? normalizedSearchKey : rawSearchKey;
 
-    rawResults.sort((a, b) => a.score - b.score);
-    
-    const results = rawResults.map(result => ({
-        item: result.item.original,
-        refIndex: result.refIndex,
-        score: result.score
-    }));
-    
-    return results.slice(0, limit);
+  const allCompanyNames = Array.from(orgContacts.keys()).map(name => ({
+    original: name,
+    searchable: normalizeCompanyName(name) || name
+  }));
+
+  const fuse = new Fuse(allCompanyNames, {
+    includeScore: true,
+    threshold: 0.4,
+    ignoreLocation: true,
+    keys: [{ name: "searchable", weight: 2 }, { name: "original", weight: 1 }]
+  });
+  const rawResults = fuse.search(searchKey);
+
+  rawResults.forEach(result => {
+    const targetRaw = result.item.original.toLowerCase();
+    const targetNorm = result.item.searchable;
+    const isSubstring = targetRaw.includes(rawSearchKey) || rawSearchKey.includes(targetRaw) ||
+                        targetNorm.includes(searchKey) || searchKey.includes(targetNorm);
+    if (isSubstring) result.score = result.score * 0.1;
+  });
+  rawResults.sort((a, b) => a.score - b.score);
+
+  return rawResults.slice(0, limit).map(result => ({ item: result.item.original, refIndex: result.refIndex, score: result.score }));
+}
+
+function companyLocation(c) {
+  const state = (c.state || "").replace(/\s*\([^)]*\)\s*$/, "");
+  return [c.city, state, c.country].filter(Boolean).join(", ");
+}
+
+function companyWeight(c) {
+  // When two Odoo records share a name, keep the one that looks like the real customer.
+  return (c.has_ordered ? 8 : 0) + (c.is_company ? 4 : 0) + (c.customer_type ? 2 : 0) + ((c.contacts || []).length ? 1 : 0);
 }
 
 /**
- * Merges contacts from a mismatched company into the correct company and updates the backend.
+ * Turns the endpoint's answer into CompanyInfo / OrgContacts / CompanyAliases and puts them on the dataStore.
  */
-async function mergeOrganizationContacts(correctCompanyName, mismatchedCompanyName) {
-    const orgContacts = window.dataStore.OrgContacts;
-    const contactsToUpdate = orgContacts.get(mismatchedCompanyName) || [];
-
-    if (contactsToUpdate.length === 0) return;
-
-    // 1. Call the backend API for each contact
-    const updatePromises = contactsToUpdate.map(contact =>
-        updateContactCompany(contact.Email, correctCompanyName) 
-    );
-    await Promise.all(updatePromises);
-
-    // 2. Update in-memory data store
-    const correctKey = correctCompanyName.trim().toLowerCase();
-    const correctContactsList = orgContacts.get(correctKey) || [];
-
-    contactsToUpdate.forEach(contact => {
-      if (!correctContactsList.some(c => c.Email.toLowerCase() === contact.Email.toLowerCase())) {
-        correctContactsList.push(contact);
-      }
-    });
-
-    orgContacts.set(correctKey, correctContactsList);
-    orgContacts.delete(mismatchedCompanyName);
-
-    // 3. Write through to IndexedDB
-    if (window.idbUtil) {
-        await idbUtil.setDataset("OrgContactsData", Object.fromEntries(orgContacts));
-    }
-}
-
-/**
- * Fetches organizational contacts using a delta query for efficiency.
- */
-async function fetchAndProcessOrgContacts(token) {
-  let cachedContactsMap = window.dataStore.OrgContacts || new Map();
-  const metadata = await idbUtil.getDataset("OrgContactsMetadata") || {};
-  let nextLink = metadata.deltaLink;
-
-  if (nextLink) {
-    console.log("Found deltaLink. Fetching changes for organizational contacts...");
-  } else {
-    console.log("No deltaLink found. Performing full sync for organizational contacts...");
-    nextLink = 'https://graph.microsoft.com/v1.0/contacts/delta?$select=displayName,companyName,jobTitle,mail';
+function applyCustomerData(payload, ds = window.dataStore) {
+  const companies = payload?.companies || [];
+  const chosen = new Map();
+  for (const c of companies) {
+    const key = squashName(c.qbo_name || c.name);
+    if (!key) continue;
+    const current = chosen.get(key);
+    if (!current || companyWeight(c) > companyWeight(current)) chosen.set(key, c);
   }
 
-  try {
-    let changes = [];
-    while (nextLink) {
-      const response = await fetch(nextLink, {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      if (!response.ok) throw new Error(`Graph API request failed: ${response.statusText}`);
-      const data = await response.json();
-      changes = changes.concat(data.value);
-
-      if (data['@odata.deltaLink']) {
-        metadata.deltaLink = data['@odata.deltaLink'];
-        nextLink = null;
-      } else {
-        nextLink = data['@odata.nextLink'];
-      }
-    }
-
-    console.log(`Successfully fetched ${changes.length} changes for contacts.`);
-
-    if (changes.length > 0) {
-      for (const contact of changes) {
-        const company = (contact.companyName || 'Unknown').trim().toLowerCase();
-
-        if (contact['@removed']) {
-          if (cachedContactsMap.has(company)) {
-            const companyContacts = cachedContactsMap.get(company).filter(c => c.id !== contact.id);
-            if (companyContacts.length > 0) {
-              cachedContactsMap.set(company, companyContacts);
-            } else {
-              cachedContactsMap.delete(company);
-            }
-          }
-        } else {
-          const newContact = {
-            id: contact.id,
-            Name: contact.displayName,
-            Title: contact.jobTitle,
-            Email: contact.mail
-          };
-          if (!cachedContactsMap.has(company)) {
-            cachedContactsMap.set(company, []);
-          }
-          const existingContacts = cachedContactsMap.get(company);
-          const index = existingContacts.findIndex(c => c.id === newContact.id);
-          if (index > -1) {
-            existingContacts[index] = newContact;
-          } else {
-            existingContacts.push(newContact);
-          }
-        }
-      }
-      console.log("Applied changes to in-memory contact list.");
-    }
-
-    await idbUtil.setDataset("OrgContactsData", Object.fromEntries(cachedContactsMap));
-    await idbUtil.setDataset("OrgContactsMetadata", metadata);
-
-    return cachedContactsMap;
-
-  } catch (error) {
-    console.error("Error fetching or processing organizational contacts:", error);
-    if (metadata.deltaLink) {
-      metadata.deltaLink = null;
-      await idbUtil.setDataset("OrgContactsMetadata", metadata);
-      console.warn("DeltaLink expired; cleared to force full sync.");
-    }
-    return cachedContactsMap;
-  }
-}
-
-function normaliseCompanyInfo(frame) {
-  const map = {};
-  for (const row of frame) {
-    const company = String(row.Company || "").trim().replace(/\s+/g, " ").toLowerCase();
-    if (!company) continue;
-
-    map[company] = {
-      company: row.Company,
-      location: row.Location || "",
-      business: row.Business || "",
-      type: row.Type || "",
-      remarks: row.Remarks || "",
-      website: row.Website || ""
+  const info = {};
+  const contacts = new Map();
+  const names = {};
+  const normalizedCount = {};
+  const normalized = {};
+  for (const [key, c] of chosen) {
+    info[key] = {
+      company: c.name,
+      location: companyLocation(c),
+      business: CUSTOMER_TYPE_LABELS[c.customer_type] || "",
+      customerType: c.customer_type || null,
+      type: (c.tags || []).join(", "),
+      remarks: (c.notes || "").replace(WORKBOOK_NOTE_PREFIX, "").trim(),
+      website: c.website || "",
+      odooUrl: c.url || "",
+      salesperson: c.salesperson || "",
+      paymentTerms: c.payment_terms || "",
+      shippingAccount: c.shipping_account || "",
+      hasOrdered: !!c.has_ordered
     };
+    const people = (c.contacts || [])
+      .map(p => ({
+        id: p.id,
+        Name: p.name || (p.type === "invoice" ? "Accounts payable" : p.type === "delivery" ? "Delivery address" : ""),
+        Title: p.title || "",
+        Email: p.email || "",
+        Phone: p.phone || "",
+        Type: p.type || "contact"
+      }))
+      .sort((a, b) => (CONTACT_TYPE_ORDER[a.Type] ?? 9) - (CONTACT_TYPE_ORDER[b.Type] ?? 9));
+    if (people.length) contacts.set(key, people);
+
+    const odooName = squashName(c.name);
+    if (odooName && odooName !== key && !chosen.has(odooName)) names[odooName] = key;
+    for (const n of new Set([normalizeCompanyName(c.qbo_name || c.name), normalizeCompanyName(c.name)])) {
+      if (!n) continue;
+      normalizedCount[n] = (normalizedCount[n] || 0) + 1;
+      normalized[n] = key;
+    }
   }
-  return map;
+  // A normalized spelling shared by two companies is ambiguous: leave it out rather than guess.
+  for (const n of Object.keys(normalized)) if (normalizedCount[n] > 1) delete normalized[n];
+
+  ds.CompanyInfo = {
+    dataframe: info,
+    metadata: { source: "odoo", lastModifiedDateTime: payload?.fetched_at, webUrl: payload?.odoo_url ? `${payload.odoo_url}/odoo/contacts` : undefined }
+  };
+  ds.OrgContacts = contacts;
+  ds.CompanyAliases = { names, normalized };
+  return { companies: chosen.size, withContacts: contacts.size };
+}
+
+function resolveCompanyKey(company) {
+  const ds = window.dataStore || {};
+  const info = ds.CompanyInfo?.dataframe || {};
+  const key = squashName(company);
+  if (!key) return null;
+  if (info[key]) return key;
+  const aliases = ds.CompanyAliases || {};
+  if (aliases.names?.[key]) return aliases.names[key];
+  return aliases.normalized?.[normalizeCompanyName(company)] || null;
 }
 
 function getCustomerDetails(company) {
-  const key = company.trim().replace(/\s+/g, " ").toLowerCase();
-  return (window.dataStore.CompanyInfo?.dataframe || {})[key] || null;
+  const key = resolveCompanyKey(company);
+  return key ? (window.dataStore.CompanyInfo?.dataframe || {})[key] || null : null;
 }
 
-async function updateContactCompany(email, newCompanyName) {
-  try {
-    const payload = {
-      action: 'updateCompany',
-      email: email,
-      companyName: newCompanyName
-    };
-
-    const contactUrl = `${window.BW_CONFIG.BW_BACKEND_BASE_URL}/ContactSync?code=${window.BW_CONFIG.BW_BACKEND_CODE}`;
-
-    const response = await fetch(contactUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(payload)
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`API Error: ${response.status} - ${errorText}`);
-    }
-
-    const result = await response.text();
-    console.log('Successfully sent update request:', result);
-    return result;
-
-  } catch (error) {
-    console.error('Error in updateContactCompany:', error);
-    throw error;
-  }
+function getCompanyContacts(company) {
+  const key = resolveCompanyKey(company);
+  return (key && window.dataStore.OrgContacts?.get(key)) || [];
 }
 
-// Export mapping
 window.contactUtils = {
-    findPotentialMatches,
-    normaliseCompanyInfo,
-    getCustomerDetails,
-    updateContactCompany,
-    fetchAndProcessOrgContacts,
-    mergeOrganizationContacts
+  escapeHtml,
+  findPotentialMatches,
+  normalizeCompanyName,
+  applyCustomerData,
+  resolveCompanyKey,
+  getCustomerDetails,
+  getCompanyContacts
 };
