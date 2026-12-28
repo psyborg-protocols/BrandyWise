@@ -1,35 +1,36 @@
 /**
  * quoteCalculator.js
- * Handles Rep/Reseller pricing from category target margins, box tiers, and grid layout shifting.
+ * Handles B2C/B2B pricing from category target margins, box tiers, and grid layout shifting.
  * Margins and rules come from the Brandywine Quoting Margin Brief (Dec 28, 2026).
+ * The brief's "Rep" price is B2C here, and its "Reseller" price is B2B.
  */
 
 const quoteCalculator = {
   manualTierOverride: false, // Tracks if the user manually clicked the tier toggle
   useManualMargin: true, // When false, rows with a typed margin fall back to the auto (category/qty) margin
 
-  // Global pricing rules: every tier is worked outward from Rep FB
+  // Global pricing rules: every tier is worked outward from B2C FB
   rules: {
-    ltbMarkup: 33,        // Rep LTB = Rep FB + 33%. Rep HB is halfway between Rep FB and Rep LTB
-    resellerDiscount: 10  // Reseller = Rep - 10%, at every tier
+    ltbMarkup: 33,        // B2C LTB = B2C FB + 33%. B2C HB is halfway between B2C FB and B2C LTB
+    b2bDiscount: 10       // B2B = B2C - 10%, at every tier
   },
 
-  // Target Rep FB margin (%) by manufacturer and category
+  // Target B2C FB margin (%) by manufacturer and category
   categories: {
-    MedmixME:          { group: 'Medmix (Mixpac / Cox)', label: 'ME / MS / MSR Mixers', targetMargin: 57 },
+    MedmixME:          { group: 'Medmix (Mixpac / Cox)', label: 'ME / MS / MSR', targetMargin: 57 },
     MedmixMixers:      { group: 'Medmix (Mixpac / Cox)', label: 'Standard Mixers', targetMargin: 44 },
     MedmixCartridges:  { group: 'Medmix (Mixpac / Cox)', label: 'Cartridges', targetMargin: 46 },
-    MedmixDispensers:  { group: 'Medmix (Mixpac / Cox)', label: 'Dispensers (incl. Cox)', targetMargin: 44 },
+    MedmixDispensers:  { group: 'Medmix (Mixpac / Cox)', label: 'Dispensers', targetMargin: 44 },
     MedmixPL:          { group: 'Medmix (Mixpac / Cox)', label: 'PLA / PLS / PLB', targetMargin: 45 },
-    MedmixAccessories: { group: 'Medmix (Mixpac / Cox)', label: 'Plastic accessories', targetMargin: 43 },
+    MedmixAccessories: { group: 'Medmix (Mixpac / Cox)', label: 'Accessories', targetMargin: 43 },
     MedmixKits:        { group: 'Medmix (Mixpac / Cox)', label: 'Conversion kits', targetMargin: 35 },
     MedmixShrouds:     { group: 'Medmix (Mixpac / Cox)', label: 'Shrouds', targetMargin: 34 },
     MedmixOther:       { group: 'Medmix (Mixpac / Cox)', label: 'Medmix Other', targetMargin: 45 },
-    NordsonMixers:     { group: 'Nordson', label: 'Nordson Mixers (770*)', targetMargin: 55 },
-    NordsonOther:      { group: 'Nordson', label: 'Nordson Other (766*, 70x*, 736*)', targetMargin: 37 },
+    NordsonMixers:     { group: 'Nordson', label: 'Nordson Mixers', parts: '770*', targetMargin: 55 },
+    NordsonOther:      { group: 'Nordson', label: 'Nordson Other', parts: '766*, 70x*, 736*', targetMargin: 37 },
     BMParts:           { group: 'Brandywine Private Label', label: 'BM parts', targetMargin: 44 },
-    Needles:           { group: 'Needles / Tips / Techcon & Misc', label: 'Needles / Tips (BN*, TT*)', targetMargin: 43 },
-    Techcon:           { group: 'Needles / Tips / Techcon & Misc', label: 'Techcon (TS*, 1201-, 1212-)', targetMargin: 45 },
+    Needles:           { group: 'Needles / Tips / Techcon & Misc', label: 'Needles / Tips', parts: 'BN*, TT*', targetMargin: 43 },
+    Techcon:           { group: 'Needles / Tips / Techcon & Misc', label: 'Techcon', parts: 'TS*, 1201-, 1212-', targetMargin: 45 },
     Misc:              { group: 'Needles / Tips / Techcon & Misc', label: 'Other / Misc', targetMargin: 45 }
   },
 
@@ -83,7 +84,7 @@ const quoteCalculator = {
       categorySelect.addEventListener('change', () => this.recalculateAllRows());
     }
 
-    // Listen for Type Toggle Changes (Rep/Reseller)
+    // Listen for Type Toggle Changes (B2C/B2B)
     document.querySelectorAll('input[name="calcTypeToggle"]').forEach(el => {
       el.addEventListener('change', () => this.recalculateAllRows());
     });
@@ -124,7 +125,7 @@ const quoteCalculator = {
     for (const [group, keys] of Object.entries(this.getCategoryGroups())) {
       const options = keys.map(key => {
         const { label, targetMargin } = this.categories[key];
-        return `<option value="${key}">${targetMargin}% \u00b7 ${label}</option>`;
+        return `<option value="${key}">${label} \u00b7 ${targetMargin}%</option>`;
       });
       html += `<optgroup label="${group.replace('&', '&amp;')}">${options.join('')}</optgroup>`;
     }
@@ -152,21 +153,21 @@ const quoteCalculator = {
   },
 
   /**
-   * Works outward from Rep FB = Cost / (1 - target margin).
+   * Works outward from B2C FB = Cost / (1 - target margin).
    * @param {number} unitCost
    * @param {string} categoryKey - key of this.categories
    * @param {string} tier - 'Full', 'Half' or 'Less'
-   * @param {string} type - 'Rep' or 'Reseller'
+   * @param {string} type - 'B2C' or 'B2B'
    */
   getAutoPrice: function(unitCost, categoryKey, tier, type) {
     const { targetMargin } = this.categories[categoryKey];
     // Half box is halfway between FB and LTB, so it carries half the LTB markup
     const tierMarkup = { Full: 0, Half: this.rules.ltbMarkup / 2, Less: this.rules.ltbMarkup }[tier];
 
-    const repFB = unitCost / (1 - targetMargin / 100);
-    const repPrice = repFB * (1 + tierMarkup / 100);
-    const price = type === 'Reseller' ? repPrice * (1 - this.rules.resellerDiscount / 100) : repPrice;
-    return { targetMargin, tierMarkup, repFB, repPrice, price };
+    const b2cFB = unitCost / (1 - targetMargin / 100);
+    const b2cPrice = b2cFB * (1 + tierMarkup / 100);
+    const price = type === 'B2B' ? b2cPrice * (1 - this.rules.b2bDiscount / 100) : b2cPrice;
+    return { targetMargin, tierMarkup, b2cFB, b2cPrice, price };
   },
 
   getNumeric: function(rowElement, selector) {
@@ -299,22 +300,22 @@ const quoteCalculator = {
             <i class="fas fa-calculator me-1"></i>${this.categories[categoryKey].label} (${type} ${tierName})
           </div>
           <div class="d-flex justify-content-between"><span>Unit Cost:</span> <strong>$${unitCost.toFixed(2)}</strong></div>
-          <div class="d-flex justify-content-between"><span>Target Rep FB Margin:</span> <strong>${auto.targetMargin}%</strong></div>
-          <div class="d-flex justify-content-between"><span>Rep FB:</span> <strong>$${auto.repFB.toFixed(2)}</strong></div>
+          <div class="d-flex justify-content-between"><span>Target FB Margin:</span> <strong>${auto.targetMargin}%</strong></div>
+          <div class="d-flex justify-content-between"><span>B2C FB:</span> <strong>$${auto.b2cFB.toFixed(2)}</strong></div>
       `;
 
       if (activeTier !== 'Full') {
         tooltipHtml += `
           <div class="d-flex justify-content-between">
-            <span>Rep ${tierName} (+${auto.tierMarkup}%):</span> <strong>$${auto.repPrice.toFixed(2)}</strong>
+            <span>B2C ${tierName} (+${auto.tierMarkup}%):</span> <strong>$${auto.b2cPrice.toFixed(2)}</strong>
           </div>
         `;
       }
 
-      if (type === 'Reseller') {
+      if (type === 'B2B') {
         tooltipHtml += `
           <div class="d-flex justify-content-between text-warning mt-1">
-            <span>Reseller ${tierName} (-${this.rules.resellerDiscount}%):</span> <strong>$${price.toFixed(2)}</strong>
+            <span>B2B ${tierName} (-${this.rules.b2bDiscount}%):</span> <strong>$${price.toFixed(2)}</strong>
           </div>
         `;
       }
@@ -537,14 +538,15 @@ const quoteCalculator = {
     const heading = text => `<h6 class="mt-3 mb-2 text-dark border-bottom pb-1">${text}</h6>`;
 
     let html = heading('Pricing Rules')
-      + field('set_rule_ltbMarkup', 'LTB markup over Rep FB (HB is half of it)', this.rules.ltbMarkup)
-      + field('set_rule_resellerDiscount', 'Reseller discount off Rep (all tiers)', this.rules.resellerDiscount);
+      + field('set_rule_ltbMarkup', 'LTB markup over B2C FB (HB is half of it)', this.rules.ltbMarkup)
+      + field('set_rule_b2bDiscount', 'B2B discount off B2C (all tiers)', this.rules.b2bDiscount);
 
     for (const [group, keys] of Object.entries(this.getCategoryGroups())) {
-      html += heading(`${group.replace('&', '&amp;')}: Target Rep FB Margin`);
-      html += keys.map(key =>
-        field(`set_cat_${key}`, this.categories[key].label, this.categories[key].targetMargin)
-      ).join('');
+      html += heading(`${group.replace('&', '&amp;')}: Target FB Margin`);
+      html += keys.map(key => {
+        const { label, parts, targetMargin } = this.categories[key];
+        return field(`set_cat_${key}`, parts ? `${label} (${parts})` : label, targetMargin);
+      }).join('');
     }
     container.innerHTML = html;
   },
