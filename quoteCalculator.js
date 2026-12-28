@@ -1,45 +1,59 @@
 /**
  * quoteCalculator.js
- * Handles logic for dynamic B2B/B2C margins, Nordson/Medmix tiers, and grid layout shifting.
+ * Handles Rep/Reseller pricing from category target margins, box tiers, and grid layout shifting.
+ * Margins and rules come from the Brandywine Quoting Margin Brief (Dec 28, 2026).
  */
 
 const quoteCalculator = {
   manualTierOverride: false, // Tracks if the user manually clicked the tier toggle
   useManualMargin: true, // When false, rows with a typed margin fall back to the auto (category/qty) margin
 
-  // Default Settings Matrix
-  settings: {
-    Nordson: {
-      Full: { userMargin: 40, b2bDiscount: 10 },
-      Half: { userMargin: 45, b2bDiscount: 10 },
-      Less: { userMargin: 50, b2bDiscount: 10 }
-    },
-    MedmixMixers: {
-      Full: { userMargin: 45, b2bDiscount: 10 },
-      Half: { userMargin: 55, b2bDiscount: 15 },
-      Less: { userMargin: 60, b2bDiscount: 18 }
-    },
-    MedmixCartridges: {
-      Full: { userMargin: 42, b2bDiscount: 10 },
-      Half: { userMargin: 55, b2bDiscount: 12 },
-      Less: { userMargin: 60, b2bDiscount: 15 }
-    },
-    MedmixDMA: {
-      Full: { userMargin: 40, b2bDiscount: 10 },
-      Half: { userMargin: 55, b2bDiscount: 12 },
-      Less: { userMargin: 60, b2bDiscount: 15 }
-    },
-    MedmixOther: {
-      // Mapped to qty tiers for UI compatibility: Full (5 unit), Half (3 unit), Less (1 unit)
-      Full: { userMargin: 36, b2bDiscount: 8 },
-      Half: { userMargin: 40, b2bDiscount: 9 },
-      Less: { userMargin: 45, b2bDiscount: 10 }
-    }
+  // Global pricing rules: every tier is worked outward from Rep FB
+  rules: {
+    ltbMarkup: 33,        // Rep LTB = Rep FB + 33%. Rep HB is halfway between Rep FB and Rep LTB
+    resellerDiscount: 10  // Reseller = Rep - 10%, at every tier
   },
+
+  // Target Rep FB margin (%) by manufacturer and category
+  categories: {
+    MedmixME:          { group: 'Medmix (Mixpac / Cox)', label: 'ME / MS / MSR Mixers', targetMargin: 57 },
+    MedmixMixers:      { group: 'Medmix (Mixpac / Cox)', label: 'Standard Mixers', targetMargin: 44 },
+    MedmixCartridges:  { group: 'Medmix (Mixpac / Cox)', label: 'Cartridges', targetMargin: 46 },
+    MedmixDispensers:  { group: 'Medmix (Mixpac / Cox)', label: 'Dispensers (incl. Cox)', targetMargin: 44 },
+    MedmixPL:          { group: 'Medmix (Mixpac / Cox)', label: 'PLA / PLS / PLB', targetMargin: 45 },
+    MedmixAccessories: { group: 'Medmix (Mixpac / Cox)', label: 'Plastic accessories', targetMargin: 43 },
+    MedmixKits:        { group: 'Medmix (Mixpac / Cox)', label: 'Conversion kits', targetMargin: 35 },
+    MedmixShrouds:     { group: 'Medmix (Mixpac / Cox)', label: 'Shrouds', targetMargin: 34 },
+    MedmixOther:       { group: 'Medmix (Mixpac / Cox)', label: 'Medmix Other', targetMargin: 45 },
+    NordsonMixers:     { group: 'Nordson', label: 'Nordson Mixers (770*)', targetMargin: 55 },
+    NordsonOther:      { group: 'Nordson', label: 'Nordson Other (766*, 70x*, 736*)', targetMargin: 37 },
+    BMParts:           { group: 'Brandywine Private Label', label: 'BM parts', targetMargin: 44 },
+    Needles:           { group: 'Needles / Tips / Techcon & Misc', label: 'Needles / Tips (BN*, TT*)', targetMargin: 43 },
+    Techcon:           { group: 'Needles / Tips / Techcon & Misc', label: 'Techcon (TS*, 1201-, 1212-)', targetMargin: 45 },
+    Misc:              { group: 'Needles / Tips / Techcon & Misc', label: 'Other / Misc', targetMargin: 45 }
+  },
+
+  // Part number patterns, checked in order. They follow the price sheet's categories
+  partPatterns: [
+    [/^770\d{4}/, 'NordsonMixers'],
+    [/^(70\d|736|766)\d{4}(?![A-Z0-9])/, 'NordsonOther'],
+    [/^BM(?!AT)/, 'BMParts'],
+    [/^(ME|MS|MSR) ?\d/, 'MedmixME'],
+    [/^(BSDQ?|KMGQ|M[ABCFGK][HQ][XA]?|MP[FH]|ML|TC|UM) ?\d/, 'MedmixMixers'],
+    [/^(A[ABCDFJQ]|KK|PLH) ?[SX]?\d/, 'MedmixCartridges'],
+    [/^(AZ )?CKX? ?\d/, 'MedmixKits'],
+    [/^SH ?\d/, 'MedmixShrouds'],
+    [/^PL[ABS] ?\d/, 'MedmixPL'],
+    [/^LA ?\d/, 'MedmixAccessories'],
+    [/^(D[BMP]\d|D(FL|L|MA|MB|PD|PF|PS)[ -]?\d|DS 5\d|PL \d|B26T|E18T|VR\d|AT\d|M300|535-)/, 'MedmixDispensers'],
+    [/^(BN(\d|SM)|TT\d|TE7)/, 'Needles'],
+    [/^(TS|1201-|1212-)/, 'Techcon']
+  ],
 
   toastShown: false, // Prevent spamming the warning toast
 
   init: function() {
+    this.renderCategoryOptions();
     this.bindEvents();
     this.renderSettingsModal();
   },
@@ -52,6 +66,8 @@ const quoteCalculator = {
     
     const modalEl = document.getElementById('marginSettingsModal');
     if (modalEl) {
+      this.renderSettingsModal(); // Drop edits left over from a dialog closed without saving
+
       // Get the modal instance or create it if it doesn't exist yet
       const modalInstance = bootstrap.Modal.getOrCreateInstance(modalEl);
       modalInstance.show();
@@ -64,13 +80,10 @@ const quoteCalculator = {
     // Listen for Category Dropdown Change
     const categorySelect = document.getElementById('calcCategorySelect');
     if (categorySelect) {
-      categorySelect.addEventListener('change', () => {
-        this.updateTierLabels(); // Update the UI text
-        this.recalculateAllRows(); // Run the math
-      });
+      categorySelect.addEventListener('change', () => this.recalculateAllRows());
     }
 
-    // Listen for Type Toggle Changes (B2C/B2B)
+    // Listen for Type Toggle Changes (Rep/Reseller)
     document.querySelectorAll('input[name="calcTypeToggle"]').forEach(el => {
       el.addEventListener('change', () => this.recalculateAllRows());
     });
@@ -93,40 +106,67 @@ const quoteCalculator = {
     }
   },
 
-  updateTierLabels: function() {
+  // Category keys grouped by manufacturer, in display order
+  getCategoryGroups: function() {
+    const groups = {};
+    for (const [key, category] of Object.entries(this.categories)) {
+      (groups[category.group] = groups[category.group] || []).push(key);
+    }
+    return groups;
+  },
+
+  renderCategoryOptions: function() {
     const categorySelect = document.getElementById('calcCategorySelect');
     if (!categorySelect) return;
 
-    const category = categorySelect.value;
-    
-    // Grab the labels linked to the tier radio buttons
-    const lblFB = document.querySelector('label[for="calcTierFB"]');
-    const lblHB = document.querySelector('label[for="calcTierHB"]');
-    const lblLTB = document.querySelector('label[for="calcTierLTB"]');
-
-    if (!lblFB || !lblHB || !lblLTB) return;
-
-    // If it's the Medmix Other Dispensers, change to unit counts
-    if (category === 'MedmixOther' || category === 'MedmixDMA') {
-      lblFB.textContent = '5+'; 
-      lblFB.title = '5 or more units';
-      
-      lblHB.textContent = '3+'; 
-      lblHB.title = '3 to 4 units';
-      
-      lblLTB.textContent = '1+'; 
-      lblLTB.title = '1 to 2 units';
-    } else {
-      // Revert to standard box terminology for everything else
-      lblFB.textContent = 'FB'; 
-      lblFB.title = 'Full Box';
-      
-      lblHB.textContent = 'HB'; 
-      lblHB.title = 'Half Box';
-      
-      lblLTB.textContent = 'LTB'; 
-      lblLTB.title = 'Less Than Box';
+    const selected = categorySelect.value || 'Misc';
+    let html = '';
+    for (const [group, keys] of Object.entries(this.getCategoryGroups())) {
+      const options = keys.map(key => {
+        const { label, targetMargin } = this.categories[key];
+        return `<option value="${key}">${targetMargin}% \u00b7 ${label}</option>`;
+      });
+      html += `<optgroup label="${group.replace('&', '&amp;')}">${options.join('')}</optgroup>`;
     }
+    categorySelect.innerHTML = html;
+    categorySelect.value = selected;
+  },
+
+  // Part number first; the description only decides parts whose number isn't recognized
+  detectCategory: function(partNumber, description) {
+    const part = String(partNumber || '').trim().toUpperCase();
+    const match = this.partPatterns.find(([pattern]) => pattern.test(part));
+    if (match) return match[1];
+
+    const desc = String(description || '').toLowerCase();
+    if (/medmix|mixpac|sulzer|\bcox\b/.test(desc)) {
+      if (/conversion kit/.test(desc)) return 'MedmixKits';
+      if (/shroud/.test(desc)) return 'MedmixShrouds';
+      if (/dispenser|applicator|\bgun\b/.test(desc)) return 'MedmixDispensers';
+      if (/cartridge/.test(desc)) return 'MedmixCartridges';
+      if (/mixer|nozzle/.test(desc)) return 'MedmixMixers';
+      return 'MedmixOther';
+    }
+    if (/nordson/.test(desc)) return /mixer|nozzle/.test(desc) ? 'NordsonMixers' : 'NordsonOther';
+    return 'Misc';
+  },
+
+  /**
+   * Works outward from Rep FB = Cost / (1 - target margin).
+   * @param {number} unitCost
+   * @param {string} categoryKey - key of this.categories
+   * @param {string} tier - 'Full', 'Half' or 'Less'
+   * @param {string} type - 'Rep' or 'Reseller'
+   */
+  getAutoPrice: function(unitCost, categoryKey, tier, type) {
+    const { targetMargin } = this.categories[categoryKey];
+    // Half box is halfway between FB and LTB, so it carries half the LTB markup
+    const tierMarkup = { Full: 0, Half: this.rules.ltbMarkup / 2, Less: this.rules.ltbMarkup }[tier];
+
+    const repFB = unitCost / (1 - targetMargin / 100);
+    const repPrice = repFB * (1 + tierMarkup / 100);
+    const price = type === 'Reseller' ? repPrice * (1 - this.rules.resellerDiscount / 100) : repPrice;
+    return { targetMargin, tierMarkup, repFB, repPrice, price };
   },
 
   getNumeric: function(rowElement, selector) {
@@ -242,20 +282,12 @@ const quoteCalculator = {
         
     } else {
       // Auto-calculate based on Toggles and Tiers
-      const brand = document.getElementById('calcCategorySelect').value;
+      const categoryKey = document.getElementById('calcCategorySelect').value;
       const type = document.querySelector('input[name="calcTypeToggle"]:checked').value;
+      const tierName = { Full: 'FB', Half: 'HB', Less: 'LTB' }[activeTier];
 
-      // Use the activeTier we established above
-      const rule = this.settings[brand][activeTier];
-      
-      // Calculate User Price first (always the baseline)
-      let userPrice = unitCost / (1 - (rule.userMargin / 100));
-      
-      if (type === 'B2B') {
-        price = userPrice * (1 - (rule.b2bDiscount / 100));
-      } else {
-        price = userPrice;
-      }
+      const auto = this.getAutoPrice(unitCost, categoryKey, activeTier, type);
+      price = auto.price;
 
       // Re-derive the actual margin hitting the books
       margin = (price > 0) ? ((price - unitCost) / price) * 100 : 0;
@@ -264,18 +296,32 @@ const quoteCalculator = {
       tooltipHtml = `
         <div class="text-start" style="font-size: 0.85rem; min-width: 200px;">
           <div class="fw-bold border-bottom border-secondary pb-1 mb-1">
-            <i class="fas fa-calculator me-1"></i>${brand} (${activeTier} Box)
+            <i class="fas fa-calculator me-1"></i>${this.categories[categoryKey].label} (${type} ${tierName})
           </div>
           <div class="d-flex justify-content-between"><span>Unit Cost:</span> <strong>$${unitCost.toFixed(2)}</strong></div>
-          <div class="d-flex justify-content-between"><span>Base Margin:</span> <strong>${rule.userMargin}%</strong></div>
-          <div class="d-flex justify-content-between"><span>Base Price:</span> <strong>$${userPrice.toFixed(2)}</strong></div>
+          <div class="d-flex justify-content-between"><span>Target Rep FB Margin:</span> <strong>${auto.targetMargin}%</strong></div>
+          <div class="d-flex justify-content-between"><span>Rep FB:</span> <strong>$${auto.repFB.toFixed(2)}</strong></div>
       `;
 
-      if (type === 'B2B') {
+      if (activeTier !== 'Full') {
+        tooltipHtml += `
+          <div class="d-flex justify-content-between">
+            <span>Rep ${tierName} (+${auto.tierMarkup}%):</span> <strong>$${auto.repPrice.toFixed(2)}</strong>
+          </div>
+        `;
+      }
+
+      if (type === 'Reseller') {
         tooltipHtml += `
           <div class="d-flex justify-content-between text-warning mt-1">
-            <span>B2B Discount:</span> <strong>-${rule.b2bDiscount}%</strong>
+            <span>Reseller ${tierName} (-${this.rules.resellerDiscount}%):</span> <strong>$${price.toFixed(2)}</strong>
           </div>
+        `;
+      }
+
+      if (activeTier === 'Less' && qty * price < 100) {
+        tooltipHtml += `
+          <div class="text-warning mt-1">LTB pricing is for orders of $100 or more</div>
         `;
       }
 
@@ -409,25 +455,8 @@ const quoteCalculator = {
     const unitCost = toNumber(productInfo.UnitCost);
     const hasOrder = productInfo.Quantity !== undefined && productInfo.Price !== undefined;
     
-    // Attempt to guess brand from string (fallback to Nordson)
-    const desc = productInfo.Description ? productInfo.Description.toLowerCase() : '';
-    const categorySelect = document.getElementById('calcCategorySelect');
-    
-    if (desc.includes('medmix')) {
-      if (desc.includes('mixer') || desc.includes('nozzle')) {
-        categorySelect.value = 'MedmixMixers';
-      } else if (desc.includes('cartridge')) {
-        categorySelect.value = 'MedmixCartridges';
-      } else if (desc.includes('dma') || desc.includes('dmb')) {
-        categorySelect.value = 'MedmixDMA';
-      } else {
-        categorySelect.value = 'MedmixOther';
-      }
-    } else {
-      categorySelect.value = 'Nordson';
-    }
-    // Update between HB/FB/LTB and 1/3/5+ unit tiers based on the selected category
-    this.updateTierLabels();
+    document.getElementById('calcCategorySelect').value =
+      this.detectCategory(productInfo.PartNumber, productInfo.Description);
 
     // Populate Row 1
     const firstProdCell = firstRow.querySelector('[data-col="product"]');
@@ -495,41 +524,45 @@ const quoteCalculator = {
     const container = document.getElementById('marginSettingsFormContainer');
     if (!container) return;
     
-    let html = '';
-    for (const [brand, tiers] of Object.entries(this.settings)) {
-      html += `<h6 class="mt-3 mb-2 text-dark border-bottom pb-1">${brand} Margins</h6>`;
-      for (const [tier, values] of Object.entries(tiers)) {
-        html += `
-          <div class="row g-2 align-items-center mb-2">
-            <div class="col-4 fw-bold">${tier} Box</div>
-            <div class="col-4">
-              <div class="input-group input-group-sm">
-                <span class="input-group-text bg-light">User %</span>
-                <input type="number" class="form-control" id="set_${brand}_${tier}_user" value="${values.userMargin}">
-              </div>
-            </div>
-            <div class="col-4">
-              <div class="input-group input-group-sm">
-                <span class="input-group-text bg-light">B2B %</span>
-                <input type="number" class="form-control" id="set_${brand}_${tier}_b2b" value="${values.b2bDiscount}">
-              </div>
-            </div>
+    const field = (id, label, value) => `
+      <div class="row g-2 align-items-center mb-2">
+        <label class="col-8" for="${id}">${label}</label>
+        <div class="col-4">
+          <div class="input-group input-group-sm">
+            <input type="number" class="form-control" id="${id}" value="${value}" min="0" max="99" step="any">
+            <span class="input-group-text bg-light">%</span>
           </div>
-        `;
-      }
+        </div>
+      </div>`;
+    const heading = text => `<h6 class="mt-3 mb-2 text-dark border-bottom pb-1">${text}</h6>`;
+
+    let html = heading('Pricing Rules')
+      + field('set_rule_ltbMarkup', 'LTB markup over Rep FB (HB is half of it)', this.rules.ltbMarkup)
+      + field('set_rule_resellerDiscount', 'Reseller discount off Rep (all tiers)', this.rules.resellerDiscount);
+
+    for (const [group, keys] of Object.entries(this.getCategoryGroups())) {
+      html += heading(`${group.replace('&', '&amp;')}: Target Rep FB Margin`);
+      html += keys.map(key =>
+        field(`set_cat_${key}`, this.categories[key].label, this.categories[key].targetMargin)
+      ).join('');
     }
     container.innerHTML = html;
   },
 
   saveSettings: function() {
-    for (const [brand, tiers] of Object.entries(this.settings)) {
-      for (const tier of Object.keys(tiers)) {
-        const userVal = parseFloat(document.getElementById(`set_${brand}_${tier}_user`).value);
-        const b2bVal = parseFloat(document.getElementById(`set_${brand}_${tier}_b2b`).value);
-        if (!isNaN(userVal)) this.settings[brand][tier].userMargin = userVal;
-        if (!isNaN(b2bVal)) this.settings[brand][tier].b2bDiscount = b2bVal;
-      }
+    // Blank or out-of-range entries keep the current value (a 100% margin has no price)
+    const read = (id, current) => {
+      const value = parseFloat(document.getElementById(id).value);
+      return value >= 0 && value < 100 ? value : current;
+    };
+
+    for (const rule of Object.keys(this.rules)) {
+      this.rules[rule] = read(`set_rule_${rule}`, this.rules[rule]);
     }
+    for (const [key, category] of Object.entries(this.categories)) {
+      category.targetMargin = read(`set_cat_${key}`, category.targetMargin);
+    }
+    this.renderCategoryOptions(); // Option labels show the targets
     this.recalculateAllRows();
   }
 };
