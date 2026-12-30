@@ -12,7 +12,10 @@ const quoteCalculator = {
   // Global pricing rules: every tier is worked outward from B2C FB
   rules: {
     ltbMarkup: 33,        // B2C LTB = B2C FB + 33%. B2C HB is halfway between B2C FB and B2C LTB
-    b2bDiscount: 10       // B2B = B2C - 10%, at every tier
+    b2bDiscount: 10,      // B2B = B2C - 10%, at every tier
+    // Dispensers have no box tiers: one price at any quantity, less a small discount in bulk
+    dispenserBulkQty: 5,
+    dispenserBulkDiscount: 5
   },
 
   // Target B2C FB margin (%) by manufacturer and category
@@ -20,7 +23,7 @@ const quoteCalculator = {
     MedmixME:          { group: 'Medmix (Mixpac / Cox)', label: 'ME / MS / MSR', targetMargin: 57 },
     MedmixMixers:      { group: 'Medmix (Mixpac / Cox)', label: 'Standard Mixers', targetMargin: 44 },
     MedmixCartridges:  { group: 'Medmix (Mixpac / Cox)', label: 'Cartridges', targetMargin: 46 },
-    MedmixDispensers:  { group: 'Medmix (Mixpac / Cox)', label: 'Dispensers', targetMargin: 44 },
+    MedmixDispensers:  { group: 'Medmix (Mixpac / Cox)', label: 'Dispensers', targetMargin: 44, bulkPriced: true },
     MedmixPL:          { group: 'Medmix (Mixpac / Cox)', label: 'PLA / PLS / PLB', targetMargin: 45 },
     MedmixAccessories: { group: 'Medmix (Mixpac / Cox)', label: 'Accessories', targetMargin: 43 },
     MedmixKits:        { group: 'Medmix (Mixpac / Cox)', label: 'Conversion kits', targetMargin: 35 },
@@ -81,7 +84,10 @@ const quoteCalculator = {
     // Listen for Category Dropdown Change
     const categorySelect = document.getElementById('calcCategorySelect');
     if (categorySelect) {
-      categorySelect.addEventListener('change', () => this.recalculateAllRows());
+      categorySelect.addEventListener('change', () => {
+        this.updateTierButtons();
+        this.recalculateAllRows();
+      });
     }
 
     // Listen for Type Toggle Changes (B2C/B2B)
@@ -131,6 +137,29 @@ const quoteCalculator = {
     }
     categorySelect.innerHTML = html;
     categorySelect.value = selected;
+    this.updateTierButtons();
+  },
+
+  // Dispensers show 1+ and bulk buttons in place of LTB and FB, and have no HB
+  updateTierButtons: function() {
+    const { bulkPriced } = this.categories[document.getElementById('calcCategorySelect').value];
+    const { dispenserBulkQty, dispenserBulkDiscount } = this.rules;
+    const setButton = (id, text, title) => {
+      const label = document.querySelector(`label[for="${id}"]`);
+      label.textContent = text;
+      label.title = title;
+    };
+
+    if (bulkPriced) {
+      setButton('calcTierFB', `${dispenserBulkQty}+`, `Bulk: ${dispenserBulkDiscount}% off`);
+      setButton('calcTierLTB', '1+', `Fewer than ${dispenserBulkQty}: full-box price, no markup`);
+      // A half-box choice carried over from another category has no button here
+      if (document.getElementById('calcTierHB').checked) document.getElementById('calcTierLTB').checked = true;
+    } else {
+      setButton('calcTierFB', 'FB', 'Full Box');
+      setButton('calcTierLTB', 'LTB', 'Less Than Box');
+    }
+    document.querySelector('label[for="calcTierHB"]').hidden = !!bulkPriced;
   },
 
   // Part number first; the description only decides parts whose number isn't recognized
@@ -156,13 +185,15 @@ const quoteCalculator = {
    * Works outward from B2C FB = Cost / (1 - target margin).
    * @param {number} unitCost
    * @param {string} categoryKey - key of this.categories
-   * @param {string} tier - 'Full', 'Half' or 'Less'
+   * @param {string} tier - 'Full', 'Half' or 'Less' (for dispensers, 'Full' is bulk and the rest are 1+)
    * @param {string} type - 'B2C' or 'B2B'
    */
   getAutoPrice: function(unitCost, categoryKey, tier, type) {
-    const { targetMargin } = this.categories[categoryKey];
+    const { targetMargin, bulkPriced } = this.categories[categoryKey];
     // Half box is halfway between FB and LTB, so it carries half the LTB markup
-    const tierMarkup = { Full: 0, Half: this.rules.ltbMarkup / 2, Less: this.rules.ltbMarkup }[tier];
+    const tierMarkup = bulkPriced
+      ? { Full: -this.rules.dispenserBulkDiscount, Half: 0, Less: 0 }[tier]
+      : { Full: 0, Half: this.rules.ltbMarkup / 2, Less: this.rules.ltbMarkup }[tier];
 
     const b2cFB = unitCost / (1 - targetMargin / 100);
     const b2cPrice = b2cFB * (1 + tierMarkup / 100);
@@ -225,6 +256,8 @@ const quoteCalculator = {
     }
 
     // --- TIER DETECTION & SYNC ---
+    const categoryKey = document.getElementById('calcCategorySelect').value;
+    const { bulkPriced } = this.categories[categoryKey];
     let activeTier = 'Less';
     
     if (this.manualTierOverride) {
@@ -233,7 +266,9 @@ const quoteCalculator = {
       if (checkedTier) activeTier = checkedTier.value;
     } else {
       // Auto-calculate based on qty
-      if (fbq > 0) {
+      if (bulkPriced) {
+        if (qty >= this.rules.dispenserBulkQty) activeTier = 'Full';
+      } else if (fbq > 0) {
         if (qty >= fbq) activeTier = 'Full';
         else if (qty >= (fbq / 2)) activeTier = 'Half';
       }
@@ -283,9 +318,10 @@ const quoteCalculator = {
         
     } else {
       // Auto-calculate based on Toggles and Tiers
-      const categoryKey = document.getElementById('calcCategorySelect').value;
       const type = document.querySelector('input[name="calcTypeToggle"]:checked').value;
-      const tierName = { Full: 'FB', Half: 'HB', Less: 'LTB' }[activeTier];
+      const tierName = bulkPriced
+        ? (activeTier === 'Full' ? `${this.rules.dispenserBulkQty}+` : '1+')
+        : { Full: 'FB', Half: 'HB', Less: 'LTB' }[activeTier];
 
       const auto = this.getAutoPrice(unitCost, categoryKey, activeTier, type);
       price = auto.price;
@@ -300,14 +336,14 @@ const quoteCalculator = {
             <i class="fas fa-calculator me-1"></i>${this.categories[categoryKey].label} (${type} ${tierName})
           </div>
           <div class="d-flex justify-content-between"><span>Unit Cost:</span> <strong>$${unitCost.toFixed(2)}</strong></div>
-          <div class="d-flex justify-content-between"><span>Target FB Margin:</span> <strong>${auto.targetMargin}%</strong></div>
-          <div class="d-flex justify-content-between"><span>B2C FB:</span> <strong>$${auto.b2cFB.toFixed(2)}</strong></div>
+          <div class="d-flex justify-content-between"><span>Target ${bulkPriced ? '' : 'FB '}Margin:</span> <strong>${auto.targetMargin}%</strong></div>
+          <div class="d-flex justify-content-between"><span>B2C ${bulkPriced ? '1+' : 'FB'}:</span> <strong>$${auto.b2cFB.toFixed(2)}</strong></div>
       `;
 
-      if (activeTier !== 'Full') {
+      if (auto.tierMarkup !== 0) {
         tooltipHtml += `
           <div class="d-flex justify-content-between">
-            <span>B2C ${tierName} (+${auto.tierMarkup}%):</span> <strong>$${auto.b2cPrice.toFixed(2)}</strong>
+            <span>B2C ${tierName} (${auto.tierMarkup > 0 ? '+' : ''}${auto.tierMarkup}%):</span> <strong>$${auto.b2cPrice.toFixed(2)}</strong>
           </div>
         `;
       }
@@ -320,7 +356,7 @@ const quoteCalculator = {
         `;
       }
 
-      if (activeTier === 'Less' && qty * price < 100) {
+      if (!bulkPriced && activeTier === 'Less' && qty * price < 100) {
         tooltipHtml += `
           <div class="text-warning mt-1">LTB pricing is for orders of $100 or more</div>
         `;
@@ -458,6 +494,7 @@ const quoteCalculator = {
     
     document.getElementById('calcCategorySelect').value =
       this.detectCategory(productInfo.PartNumber, productInfo.Description);
+    this.updateTierButtons();
 
     // Populate Row 1
     const firstProdCell = firstRow.querySelector('[data-col="product"]');
@@ -525,13 +562,13 @@ const quoteCalculator = {
     const container = document.getElementById('marginSettingsFormContainer');
     if (!container) return;
     
-    const field = (id, label, value) => `
+    const field = (id, label, value, unit = '%') => `
       <div class="row g-2 align-items-center mb-2">
         <label class="col-8" for="${id}">${label}</label>
         <div class="col-4">
           <div class="input-group input-group-sm">
             <input type="number" class="form-control" id="${id}" value="${value}" min="0" max="99" step="any">
-            <span class="input-group-text bg-light">%</span>
+            <span class="input-group-text bg-light">${unit}</span>
           </div>
         </div>
       </div>`;
@@ -539,7 +576,9 @@ const quoteCalculator = {
 
     let html = heading('Pricing Rules')
       + field('set_rule_ltbMarkup', 'LTB markup over B2C FB (HB is half of it)', this.rules.ltbMarkup)
-      + field('set_rule_b2bDiscount', 'B2B discount off B2C (all tiers)', this.rules.b2bDiscount);
+      + field('set_rule_b2bDiscount', 'B2B discount off B2C (all tiers)', this.rules.b2bDiscount)
+      + field('set_rule_dispenserBulkQty', 'Dispenser bulk quantity (no LTB markup below it)', this.rules.dispenserBulkQty, 'qty')
+      + field('set_rule_dispenserBulkDiscount', 'Dispenser bulk discount', this.rules.dispenserBulkDiscount);
 
     for (const [group, keys] of Object.entries(this.getCategoryGroups())) {
       html += heading(`${group.replace('&', '&amp;')}: Target FB Margin`);
