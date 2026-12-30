@@ -12,10 +12,11 @@ const quoteCalculator = {
   // Global pricing rules: every tier is worked outward from B2C FB
   rules: {
     ltbMarkup: 33,        // B2C LTB = B2C FB + 33%. B2C HB is halfway between B2C FB and B2C LTB
-    b2bDiscount: 10,      // B2B = B2C - 10%, at every tier
+    b2bDiscount: 10,      // B2B = B2C - 10%, at every tier (dispensers have their own, below)
     // Dispensers have no box tiers: one price at any quantity, less a small discount in bulk
     dispenserBulkQty: 5,
-    dispenserBulkDiscount: 5
+    dispenserBulkDiscount: 5,
+    dispenserB2bDiscount: 5
   },
 
   // Target B2C FB margin (%) by manufacturer and category
@@ -197,8 +198,9 @@ const quoteCalculator = {
 
     const b2cFB = unitCost / (1 - targetMargin / 100);
     const b2cPrice = b2cFB * (1 + tierMarkup / 100);
-    const price = type === 'B2B' ? b2cPrice * (1 - this.rules.b2bDiscount / 100) : b2cPrice;
-    return { targetMargin, tierMarkup, b2cFB, b2cPrice, price };
+    const b2bDiscount = bulkPriced ? this.rules.dispenserB2bDiscount : this.rules.b2bDiscount;
+    const price = type === 'B2B' ? b2cPrice * (1 - b2bDiscount / 100) : b2cPrice;
+    return { targetMargin, tierMarkup, b2bDiscount, b2cFB, b2cPrice, price };
   },
 
   getNumeric: function(rowElement, selector) {
@@ -351,7 +353,7 @@ const quoteCalculator = {
       if (type === 'B2B') {
         tooltipHtml += `
           <div class="d-flex justify-content-between text-warning mt-1">
-            <span>B2B ${tierName} (-${this.rules.b2bDiscount}%):</span> <strong>$${price.toFixed(2)}</strong>
+            <span>B2B ${tierName} (-${auto.b2bDiscount}%):</span> <strong>$${price.toFixed(2)}</strong>
           </div>
         `;
       }
@@ -576,9 +578,10 @@ const quoteCalculator = {
 
     let html = heading('Pricing Rules')
       + field('set_rule_ltbMarkup', 'LTB markup over B2C FB (HB is half of it)', this.rules.ltbMarkup)
-      + field('set_rule_b2bDiscount', 'B2B discount off B2C (all tiers)', this.rules.b2bDiscount)
+      + field('set_rule_b2bDiscount', 'B2B discount off B2C (except dispensers)', this.rules.b2bDiscount)
       + field('set_rule_dispenserBulkQty', 'Dispenser bulk quantity (no LTB markup below it)', this.rules.dispenserBulkQty, 'qty')
-      + field('set_rule_dispenserBulkDiscount', 'Dispenser bulk discount', this.rules.dispenserBulkDiscount);
+      + field('set_rule_dispenserBulkDiscount', 'Dispenser bulk discount', this.rules.dispenserBulkDiscount)
+      + field('set_rule_dispenserB2bDiscount', 'Dispenser B2B discount off B2C', this.rules.dispenserB2bDiscount);
 
     for (const [group, keys] of Object.entries(this.getCategoryGroups())) {
       html += heading(`${group.replace('&', '&amp;')}: Target FB Margin`);
