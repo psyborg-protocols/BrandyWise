@@ -21,21 +21,22 @@ const quoteCalculator = {
 
   // Target B2C FB margin (%) by manufacturer and category
   categories: {
-    MedmixME:          { group: 'Medmix (Mixpac / Cox)', label: 'ME / MS / MSR', targetMargin: 57 },
-    MedmixMixers:      { group: 'Medmix (Mixpac / Cox)', label: 'Standard Mixers', targetMargin: 44 },
-    MedmixCartridges:  { group: 'Medmix (Mixpac / Cox)', label: 'Cartridges', targetMargin: 46 },
-    MedmixDispensers:  { group: 'Medmix (Mixpac / Cox)', label: 'Dispensers', targetMargin: 44, bulkPriced: true },
-    MedmixPL:          { group: 'Medmix (Mixpac / Cox)', label: 'PLA / PLS / PLB', targetMargin: 45 },
-    MedmixAccessories: { group: 'Medmix (Mixpac / Cox)', label: 'Accessories', targetMargin: 43 },
+    MedmixME:          { group: 'Medmix (Mixpac / Cox)', label: 'ME / MS / MSR', targetMargin: 58 },
+    MedmixMixers:      { group: 'Medmix (Mixpac / Cox)', label: 'Standard Mixers', targetMargin: 42 },
+    MedmixCartridges:  { group: 'Medmix (Mixpac / Cox)', label: 'Cartridges', targetMargin: 40 },
+    MedmixHandheld:    { group: 'Medmix (Mixpac / Cox)', label: 'Handheld Dispensers', parts: 'DMA, DMB, DS 51/53, DM2C 050', targetMargin: 45, bulkPriced: true },
+    MedmixDispensers:  { group: 'Medmix (Mixpac / Cox)', label: 'Other Dispensers', targetMargin: 32, bulkPriced: true },
+    MedmixPL:          { group: 'Medmix (Mixpac / Cox)', label: 'PLA / PLS / PLB', targetMargin: 38 },
+    MedmixAccessories: { group: 'Medmix (Mixpac / Cox)', label: 'Accessories', targetMargin: 41 },
     MedmixKits:        { group: 'Medmix (Mixpac / Cox)', label: 'Conversion kits', targetMargin: 35 },
-    MedmixShrouds:     { group: 'Medmix (Mixpac / Cox)', label: 'Shrouds', targetMargin: 34 },
-    MedmixOther:       { group: 'Medmix (Mixpac / Cox)', label: 'Medmix Other', targetMargin: 45 },
-    NordsonMixers:     { group: 'Nordson', label: 'Nordson Mixers', parts: '770*', targetMargin: 55 },
-    NordsonOther:      { group: 'Nordson', label: 'Nordson Other', parts: '766*, 70x*, 736*', targetMargin: 37 },
+    MedmixShrouds:     { group: 'Medmix (Mixpac / Cox)', label: 'Shrouds', targetMargin: 29 },
+    MedmixOther:       { group: 'Medmix (Mixpac / Cox)', label: 'Medmix Other', targetMargin: 40 },
+    NordsonMixers:     { group: 'Nordson', label: 'Nordson Mixers', parts: '770*', targetMargin: 54 },
+    NordsonOther:      { group: 'Nordson', label: 'Nordson Other', parts: '766*, 70x*, 736*', targetMargin: 31 },
     BMParts:           { group: 'Brandywine Private Label', label: 'BM parts', targetMargin: 44 },
-    Needles:           { group: 'Needles / Tips / Techcon & Misc', label: 'Needles / Tips', parts: 'BN*, TT*', targetMargin: 43 },
-    Techcon:           { group: 'Needles / Tips / Techcon & Misc', label: 'Techcon', parts: 'TS*, 1201-, 1212-', targetMargin: 45 },
-    Misc:              { group: 'Needles / Tips / Techcon & Misc', label: 'Other / Misc', targetMargin: 45 }
+    Needles:           { group: 'Needles / Tips / Techcon & Misc', label: 'Needles / Tips', parts: 'BN*, TT*', targetMargin: 41 },
+    Techcon:           { group: 'Needles / Tips / Techcon & Misc', label: 'Techcon', parts: 'TS*, 1201-, 1212-', targetMargin: 39 },
+    Misc:              { group: 'Needles / Tips / Techcon & Misc', label: 'Other / Misc', targetMargin: 37 }
   },
 
   // Part number patterns, checked in order. They follow the price sheet's categories
@@ -50,7 +51,8 @@ const quoteCalculator = {
     [/^SH ?\d/, 'MedmixShrouds'],
     [/^PL[ABS] ?\d/, 'MedmixPL'],
     [/^LA ?\d/, 'MedmixAccessories'],
-    [/^(D[BMP]\d|D(FL|L|MA|MB|PD|PF|PS)[ -]?\d|DS 5\d|PL \d|B26T|E18T|VR\d|AT\d|M300|535-)/, 'MedmixDispensers'],
+    [/^(DM[AB][ -]?\d|DS ?5[13]|DM2C ?0?50)/, 'MedmixHandheld'],
+    [/^(D[BMP]\d|D(FL|L|PD|PF|PS)[ -]?\d|DS 5\d|PL \d|B26T|E18T|VR\d|AT\d|M300|535-)/, 'MedmixDispensers'],
     [/^(BN(\d|SM)|TT\d|TE7)/, 'Needles'],
     [/^(TS|1201-|1212-)/, 'Techcon']
   ],
@@ -173,7 +175,9 @@ const quoteCalculator = {
     if (/medmix|mixpac|sulzer|\bcox\b/.test(desc)) {
       if (/conversion kit/.test(desc)) return 'MedmixKits';
       if (/shroud/.test(desc)) return 'MedmixShrouds';
-      if (/dispenser|applicator|\bgun\b/.test(desc)) return 'MedmixDispensers';
+      if (/dispenser|applicator|\bgun\b/.test(desc)) {
+        return /\b(50 ?ml|handheld|dma|dmb)\b/.test(desc) ? 'MedmixHandheld' : 'MedmixDispensers';
+      }
       if (/cartridge/.test(desc)) return 'MedmixCartridges';
       if (/mixer|nozzle/.test(desc)) return 'MedmixMixers';
       return 'MedmixOther';
