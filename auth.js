@@ -36,7 +36,7 @@ const msalConfig = {
 };
 
 // Scopes
-// Token for bw-backend endpoints that need a signed-in user (App Service Authentication), e.g. /odoo/customers.
+// Token for bw-backend endpoints that need a signed-in user (App Service Authentication): /odoo/inventory, /odoo/purchases, /odoo/customers.
 const bwApiScope = `api://${msalConfig.auth.clientId}/Contacts.Update`;
 const graphScopes = [
     "User.Read", "Files.ReadWrite.All", "Sites.ReadWrite.All", 
@@ -234,7 +234,8 @@ async function getScopedAccessToken(scopes, forceRefresh = false) {
 async function getAccessToken() { return getScopedAccessToken(graphScopes); }
 
 // Unlike getScopedAccessToken, a refusal here never signs the user out: without this token only the
-// customer data is missing (for example until the scope has been consented in Entra).
+// Odoo data (inventory, purchases, customers) does not refresh (for example until the scope has been
+// consented in Entra).
 async function getBwApiToken() {
     if (!msalInstance || !authReady) await initializeAuth();
     const account = msalInstance.getActiveAccount() || msalInstance.getAllAccounts()[0];
@@ -243,7 +244,7 @@ async function getBwApiToken() {
         const response = await msalInstance.acquireTokenSilent({ scopes: [bwApiScope], account });
         return response.accessToken;
     } catch (error) {
-        console.warn("[Token] No token for the BW backend API; customer data will not refresh.", error);
+        console.warn("[Token] No token for the BW backend API; Odoo data will not refresh.", error);
         return null;
     }
 }

@@ -19,16 +19,27 @@ const DISALLOWED_PRODUCTS = [
 ];
 
 /**
+ * GETs JSON from the backend with the signed-in user's token (App Service Authentication there).
+ * The key goes along only until the backend release that checks the sign-in on every endpoint.
+ */
+async function fetchBackend(path) {
+  const token = await getBwApiToken();
+  const response = await fetch(`${BW_BACKEND_BASE_URL}${path}?code=${BW_BACKEND_CODE}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {}
+  });
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+  }
+  return response.json();
+}
+
+/**
  * Loads inventory from Odoo into dataStore.DB through the backend, which holds the Odoo API key.
  * Rows keep the old "DB" workbook column names. On failure the cached copy stays in place.
  */
 async function loadOdooInventory(ds) {
   try {
-    const response = await fetch(`${BW_BACKEND_BASE_URL}/odoo/inventory?code=${BW_BACKEND_CODE}`);
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${await response.text()}`);
-    }
-    const { items, fetched_at, odoo_url } = await response.json();
+    const { items, fetched_at, odoo_url } = await fetchBackend("/odoo/inventory");
     const webUrl = `${odoo_url}/odoo/action-stock.product_template_action_product`;
     const stored = { dataframe: items, metadata: { source: "odoo", lastModifiedDateTime: fetched_at, webUrl } };
     ds["DB"] = stored;
@@ -47,15 +58,7 @@ async function loadOdooInventory(ds) {
  */
 async function loadOdooCustomers(ds) {
   try {
-    const token = await getBwApiToken();
-    if (!token) throw new Error("no token for the backend API");
-    const response = await fetch(`${BW_BACKEND_BASE_URL}/odoo/customers?code=${BW_BACKEND_CODE}`, {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${await response.text()}`);
-    }
-    const payload = await response.json();
+    const payload = await fetchBackend("/odoo/customers");
     const counts = window.contactUtils.applyCustomerData(payload, ds);
     await idbUtil.setDataset("OdooCustomersData", payload);
     console.log(`[Customers] ${counts.companies} companies (${counts.withContacts} with contacts) loaded from Odoo.`);
@@ -70,11 +73,7 @@ async function loadOdooCustomers(ds) {
  */
 async function loadOdooPurchases() {
   try {
-    const response = await fetch(`${BW_BACKEND_BASE_URL}/odoo/purchases?code=${BW_BACKEND_CODE}`);
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${await response.text()}`);
-    }
-    const { items } = await response.json();
+    const { items } = await fetchBackend("/odoo/purchases");
     return items || [];
   } catch (err) {
     console.error("[Purchases] Odoo purchases load failed; using the sheet only.", err);
