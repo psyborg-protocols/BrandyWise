@@ -24,10 +24,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Inject Backend URL
-        run: |
-          sed -i 's|__BW_BACKEND_CODE__|${{ secrets.BW_BACKEND_CODE }}|g' dataLoader.js
-
       - name: Setup Pages
         uses: actions/configure-pages@v5
 

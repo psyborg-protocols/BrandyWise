@@ -1,15 +1,11 @@
 // base URL for Azure Functions
 const BW_BACKEND_BASE_URL = "https://bwbackend-cahmavhhgjcaa3be.canadaeast-01.azurewebsites.net/api";
 
-// This will be injected by the GitHub Actions build step - :D
-const BW_BACKEND_CODE = "__BW_BACKEND_CODE__";
-
 // Centralized Site ID for SharePoint
 const BW_SITE_ID = "brandywinematerialsllc.sharepoint.com,07a1465e-a31a-4437-aca2-0efe61b7f2c6,4b1abd1c-08c6-4574-b350-654376a1e954";
 
 window.BW_CONFIG = {
     BW_BACKEND_BASE_URL,
-    BW_BACKEND_CODE,
     BW_SITE_ID
 };
 
@@ -20,12 +16,13 @@ const DISALLOWED_PRODUCTS = [
 
 /**
  * GETs JSON from the backend with the signed-in user's token (App Service Authentication there).
- * The key goes along only until the backend release that checks the sign-in on every endpoint.
+ * Never put a function key here: this file is public.
  */
 async function fetchBackend(path) {
   const token = await getBwApiToken();
-  const response = await fetch(`${BW_BACKEND_BASE_URL}${path}?code=${BW_BACKEND_CODE}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {}
+  if (!token) throw new Error("no token for the backend API");
+  const response = await fetch(`${BW_BACKEND_BASE_URL}${path}`, {
+    headers: { Authorization: `Bearer ${token}` }
   });
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}: ${await response.text()}`);
